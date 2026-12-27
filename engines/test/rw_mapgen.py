@@ -18,6 +18,7 @@
 """
 
 import base64
+import hashlib
 import io
 import math
 import os
@@ -291,11 +292,11 @@ RIDGE_R = 9.5           # 转角圆弧半径（px）——接近半格，让相�
 # 崖壁/圆角直接烘焙进内嵌 tileset 的图块，游戏里真实生效。
 RIDGE_DRAW = True
 
-_RIDGE_FAMILIES = {}    # family -> (png, cols, tid, strength)
+_RIDGE_STATIC_FAMILIES = {}    # family -> (png, cols, tid, strength)
 
 # 各崖沿底色：直接取官方图集的纯地表块，纹理与地面完全连续
 # strength：山体崖壁要"突出"（0.95），草地/沙地的台地线要收敛（0.42）
-_RIDGE_FAMILIES.update({
+_RIDGE_STATIC_FAMILIES.update({
     "mountain": ("mountain.png", 7, 0, 0.95),
     # 山体内部台地之间的台阶线：坦克能过，只是高度差，所以强度压低，
     # 看起来是"一级台地"而不是又一道墙。
@@ -331,8 +332,8 @@ _EDGE_SRC = (("", "mtn2longgrass_flat.png"), ("s", "mountain2sand_flat.png"),
              ("h", "mountain2shallowwater_flat.png"))
 for _pre, _png in _EDGE_SRC:
     for _i in range(21):
-        _RIDGE_FAMILIES["flat%s%d" % (_pre, _i)] = (_png, 3, _i, 0.0)
-        _RIDGE_FAMILIES["edge%s%d" % (_pre, _i)] = (_png, 3, _i, 0.92)
+        _RIDGE_STATIC_FAMILIES["flat%s%d" % (_pre, _i)] = (_png, 3, _i, 0.0)
+        _RIDGE_STATIC_FAMILIES["edge%s%d" % (_pre, _i)] = (_png, 3, _i, 0.92)
 
 # 墙 = 官方 A2B - Ridge 图集（半格台面 + 深棕崖壁线 + 半格低地）。
 # 77 张官方地图逐格反查：单边表与 flat 相同（N/E/S/W→t7/t3/t1/t5，
@@ -347,19 +348,19 @@ for _pre, _png in _EDGE_RIDGE_SRC:
     if not (TERRAIN_DIR / _png).exists():
         continue
     for _i in range(21):
-        _RIDGE_FAMILIES["rg%s%d" % (_pre, _i)] = (_png, 3, _i, 0.0)
+        _RIDGE_STATIC_FAMILIES["rg%s%d" % (_pre, _i)] = (_png, 3, _i, 0.0)
 
 # 山脚过渡图集补齐石头/山对山两张：山脚下如果是裸岩或另一层山，要用对应
 # 的那一张，否则会在石面上糊一圈草色、在山脚下糊一圈沙色。
 # 影子尾巴：山脚过渡块之外再铺一圈，只压暗、不改底纹。
 # 一格 20px 的过渡块最多画出半格坡，缩到全图尺度就是一条细线；
 # 真山脚的影子要跨两格才读得出来。
-_RIDGE_FAMILIES["sh_g"] = ("longgrass.png", 5, 0, 0.0)
-_RIDGE_FAMILIES["sh_s"] = ("sand.png", 7, 0, 0.0)
-_RIDGE_FAMILIES["sh_w"] = ("snow.png", 8, 0, 0.0)
-_RIDGE_FAMILIES["sh_d"] = ("dirt.png", 5, 0, 0.0)
-_RIDGE_FAMILIES["flat_stone"] = ("mountain2stone_flat.png", 3, 1, 0.0)
-_RIDGE_FAMILIES["flat_mtn"] = ("mountain2mountain_flat.png", 3, 1, 0.0)
+_RIDGE_STATIC_FAMILIES["sh_g"] = ("longgrass.png", 5, 0, 0.0)
+_RIDGE_STATIC_FAMILIES["sh_s"] = ("sand.png", 7, 0, 0.0)
+_RIDGE_STATIC_FAMILIES["sh_w"] = ("snow.png", 8, 0, 0.0)
+_RIDGE_STATIC_FAMILIES["sh_d"] = ("dirt.png", 5, 0, 0.0)
+_RIDGE_STATIC_FAMILIES["flat_stone"] = ("mountain2stone_flat.png", 3, 1, 0.0)
+_RIDGE_STATIC_FAMILIES["flat_mtn"] = ("mountain2mountain_flat.png", 3, 1, 0.0)
 
 # ---- 六种山体材质 ----
 # 整座山（台面 + 崖壁线）都取自同一个官方图集，family 名 mf_<材质>_<tile>：
@@ -377,7 +378,7 @@ MTN_FACES = {
 }
 for _k, _png in MTN_FACES.items():
     for _i in range(21):
-        _RIDGE_FAMILIES["mf_%s_%d" % (_k, _i)] = (_png, 3, _i, 0.0)
+        _RIDGE_STATIC_FAMILIES["mf_%s_%d" % (_k, _i)] = (_png, 3, _i, 0.0)
 
 # 山顶台面相对地面的明度系数。草山必须压一点：草色台面与山下草地完全
 # 同色，不压就只剩一圈线、山体整个"消失"。土/沙/雪/石本身与地面有明度
@@ -388,17 +389,17 @@ MTN_FACE_TINT = {"grass": 0.76, "sand": 0.70, "snow": 0.80, "soil": 0.92}
 # 现在山体外圈走 mtn_cliff 官方九宫格，这里只剩 fallback 作用。
 # 【别再拿它替换 mtn_cliff】纯山面 + 画出来的暗边，观感就是一块平贴的
 # 棕色补丁，用户直接说"谁让你自己画山了"。
-_RIDGE_FAMILIES["mtn_top"] = ("mountain.png", 7, 0, 0.0)
+_RIDGE_STATIC_FAMILIES["mtn_top"] = ("mountain.png", 7, 0, 0.0)
 # 山体台面：官方 Mountain 图集 t0，原图直铺。官方地图里山体只用这一格。
-_RIDGE_FAMILIES["raw_mtn"] = ("mountain.png", 7, 0, 0.0)
+_RIDGE_STATIC_FAMILIES["raw_mtn"] = ("mountain.png", 7, 0, 0.0)
 # 墙格：纯山体底纹（不带线），属性由 mtn_cliff 图集负责。
-_RIDGE_FAMILIES["mtnwall"] = ("mountain.png", 7, 0, 0.0)
+_RIDGE_STATIC_FAMILIES["mtnwall"] = ("mountain.png", 7, 0, 0.0)
 # 山脚外第 2、3 圈草地：只压暗、不画任何图案。
 # 一格 20px 的过渡块最多压出 10px 的渐变，缩到全图尺度就只剩一条细边，
 # 山看起来还是"贴"在草地上。真实的山脚影子要跨两三格才读得出"高"，
 # 所以在过渡块之外再铺两圈递减的暗草地，把影子的尾巴接出去。
-_RIDGE_FAMILIES["shade1"] = ("longgrass.png", 5, 0, 0.0)
-_RIDGE_FAMILIES["shade2"] = ("longgrass.png", 5, 0, 0.0)
+_RIDGE_STATIC_FAMILIES["shade1"] = ("longgrass.png", 5, 0, 0.0)
+_RIDGE_STATIC_FAMILIES["shade2"] = ("longgrass.png", 5, 0, 0.0)
 # 每档内部的起止暗度：整格纯色会在图上拼出"同心方框"，必须让格内也从
 # 靠山一侧往远处渐亮，相邻格才连得成一条连续的影子。
 _SHADE_K = {"shade1": (0.66, 0.82), "shade2": (0.82, 0.95)}
@@ -606,24 +607,85 @@ def _ridge_tile(base, lo_mask, hi_mask, strength=0.95, low_tex=None, cliff=True)
     return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
 
 
-def _reset_ridges(first_gid):
-    global _RIDGE_BASE_GID, _RIDGE_XML
-    _RIDGE_BASE_GID = int(first_gid)
-    RIDGE_GIDS.clear()
-    RIDGE_IMAGES.clear()
-    del _RIDGE_ORDER[:]
-    _RIDGE_XML = ""
+class TilesetState:
+    """每代地图独立的图集状态，取代模块级可变全局。
 
+    静态表（_RIDGE_STATIC_FAMILIES / WATER_FAMILIES / MTN_TINT 等）只读共享；
+    实例持有该次生成的 wall_attr、官方图集 XML、GID 映射、ridge 注册表与
+    动态 family 表。模块级同名变量只是「最近一次生成」的快照，供
+    tileset_xml() / render_preview() 与诊断工具读取，生成逻辑不再读写它们。
+    """
+    def __init__(self, wall_attr="large-cliff"):
+        self.wall_attr = wall_attr
+        self.base_xml = None
+        self.total = 0
+        self.tilebase = {}
+        self.gid_info = {}
+        self.type_gids = {}
+        self.type_gid_pool = {}
+        self.deco_gids = {}
+        self.ridge_base_gid = 0
+        self.ridge_gids = {}
+        self.ridge_images = {}
+        self.ridge_order = []
+        self.ridge_xml = ""
+        self.families = dict(_RIDGE_STATIC_FAMILIES)
 
-def _ridge_gid(family, lo_mask, hi_mask, block, low_type=None):
-    key = ("r", family, int(lo_mask), int(hi_mask), 1 if block else 0,
-           None if low_type is None else int(low_type))
-    gid = RIDGE_GIDS.get(key)
-    if gid is None:
-        gid = _RIDGE_BASE_GID + len(_RIDGE_ORDER)
-        RIDGE_GIDS[key] = gid
-        _RIDGE_ORDER.append(key)
-    return gid
+    def ensure_base(self):
+        """构建（并缓存）官方图集 XML 与 GID 表。"""
+        if self.base_xml is None:
+            builder = TilesetBuilder(self)
+            self.base_xml = builder.xml()
+            self.total = builder.firstgid - 1
+            self.tilebase.update(builder.base)
+            for tname, (tkey, tids) in TERRAIN_SOURCES.items():
+                base = self.tilebase.get(tkey)
+                if base is not None:
+                    self.type_gid_pool[tname] = [base + t for t in tids]
+        return self.base_xml
+
+    def xml(self):
+        return self.ensure_base() + ("\n" + self.ridge_xml if self.ridge_xml else "")
+
+    def reset_ridges(self, first_gid):
+        self.ridge_base_gid = int(first_gid)
+        self.ridge_gids.clear()
+        self.ridge_images.clear()
+        del self.ridge_order[:]
+        self.ridge_xml = ""
+
+    def ridge_gid(self, family, lo_mask, hi_mask, block, low_type=None):
+        key = ("r", family, int(lo_mask), int(hi_mask), 1 if block else 0,
+               None if low_type is None else int(low_type))
+        gid = self.ridge_gids.get(key)
+        if gid is None:
+            gid = self.ridge_base_gid + len(self.ridge_order)
+            self.ridge_gids[key] = gid
+            self.ridge_order.append(key)
+        return gid
+
+    def flush_ridges(self):
+        _flush_ridges(self)
+
+    def publish(self):
+        """把本代状态同步到模块级快照，供外部工具与 XML/预览接口读取。"""
+        global _ACTIVE_STATE, WALL_ATTR, _TS_BASE_XML, TILESET_TOTAL
+        global TILESET_BASE, GID_INFO, TYPE_GIDS, TYPE_GID_POOL, DECO_GIDS
+        global _RIDGE_BASE_GID, RIDGE_GIDS, RIDGE_IMAGES, _RIDGE_ORDER, _RIDGE_XML
+        _ACTIVE_STATE = self
+        WALL_ATTR = self.wall_attr
+        _TS_BASE_XML = self.base_xml
+        TILESET_TOTAL = self.total
+        TILESET_BASE.clear(); TILESET_BASE.update(self.tilebase)
+        GID_INFO.clear(); GID_INFO.update(self.gid_info)
+        TYPE_GIDS.clear(); TYPE_GIDS.update(self.type_gids)
+        TYPE_GID_POOL.clear(); TYPE_GID_POOL.update(self.type_gid_pool)
+        DECO_GIDS.clear(); DECO_GIDS.update(self.deco_gids)
+        _RIDGE_BASE_GID = self.ridge_base_gid
+        RIDGE_GIDS.clear(); RIDGE_GIDS.update(self.ridge_gids)
+        RIDGE_IMAGES.clear(); RIDGE_IMAGES.update(self.ridge_images)
+        del _RIDGE_ORDER[:]; _RIDGE_ORDER.extend(self.ridge_order)
+        _RIDGE_XML = self.ridge_xml
 
 
 # ---------------------------------------------------------------------------
@@ -668,20 +730,19 @@ def _corner_tile(over_type, mask):
     return Image.fromarray(out, "RGBA")
 
 
-def _flush_ridges():
+def _flush_ridges(state):
     """把用到的崖沿图块拼成一张内嵌 PNG + tileset XML。"""
-    global _RIDGE_XML
-    if not _RIDGE_ORDER:
-        _RIDGE_XML = ""
+    if not state.ridge_order:
+        state.ridge_xml = ""
         return
-    count = len(_RIDGE_ORDER)
+    count = len(state.ridge_order)
     # 必须拼成多行网格：单行 550 格 = 11000px 宽，超过手机 GPU 的
     # 最大纹理尺寸（常见 4096/8192），游戏里会直接加载失败。
     grid_cols = 16
     grid_rows = (count + grid_cols - 1) // grid_cols
     atlas = Image.new("RGBA", (TILE * grid_cols, TILE * grid_rows), (0, 0, 0, 0))
     block_ids = []
-    for i, key in enumerate(_RIDGE_ORDER):
+    for i, key in enumerate(state.ridge_order):
         if key[0] == "c":
             _, over_type, mask = key
             img = _corner_tile(over_type, mask)
@@ -692,7 +753,7 @@ def _flush_ridges():
                 wbase = np.clip(_tile_rgb(png, cols, tid).astype(np.float32) * tk, 0, 255)
                 img = _water_tile(wbase, lo_mask, target, width, mix).convert("RGBA")
             else:
-                png, cols, tid, strength = _RIDGE_FAMILIES[family]
+                png, cols, tid, strength = state.families[family]
                 _base = _tile_rgb(png, cols, tid)
                 _tk = MTN_TINT.get(family)
                 if _tk is None and family.startswith("mf_"):
@@ -737,35 +798,36 @@ def _flush_ridges():
                 block_ids.append(i)
         c, r = i % grid_cols, i // grid_cols
         atlas.paste(img, (c * TILE, r * TILE))
-        RIDGE_IMAGES[_RIDGE_BASE_GID + i] = img
+        state.ridge_images[state.ridge_base_gid + i] = img
     buf = io.BytesIO()
     atlas.save(buf, "PNG")
     data = buf.getvalue()
     lines = ['<tileset firstgid="%d" name="RW Ridge" tilewidth="20" tileheight="20" '
-             'tilecount="%d" columns="%d">' % (_RIDGE_BASE_GID, count, grid_cols),
+             'tilecount="%d" columns="%d">' % (state.ridge_base_gid, count, grid_cols),
              ' <properties>',
              '  <property name="embedded_png" value="%s"/>' % _b64_png(data),
              ' </properties>',
              ' <image source="assets/tilesets/bitmaps/rw_ridge.png" width="%d" height="%d"/>'
              % (atlas.width, atlas.height)]
     for tid in block_ids:
-        # 山体外墙属性由 WALL_ATTR 决定：默认 large-cliff（仅大型机甲+运输机降落
+        # 山体外墙属性由 wall_attr 决定：默认 large-cliff（仅大型机甲+运输机降落
         # 可过），开启「更难以通行的山体」后为 lava-cliff（全单位不可通行）。
         lines.append(' <tile id="%d"><properties>'
                      '<property name="%s" value=""/>'
-                     '</properties></tile>' % (tid, WALL_ATTR))
+                     '</properties></tile>' % (tid, state.wall_attr))
     lines.append('</tileset>')
-    _RIDGE_XML = "\n".join(lines)
+    state.ridge_xml = "\n".join(lines)
 
 
 class TilesetBuilder:
-    def __init__(self):
+    def __init__(self, state):
+        self.state = state
         self.firstgid = 1
         self.base = {}
         self.xml_parts = []
         for key, name, png, cols, rows, variants, props in TILESETS:
             # 官方图集默认声明 large-cliff；按当前外墙属性开关动态替换
-            props = [WALL_ATTR if pr == "large-cliff" else pr for pr in props]
+            props = [state.wall_attr if pr == "large-cliff" else pr for pr in props]
             path = TERRAIN_DIR / png
             if not path.exists():
                 raise FileNotFoundError("缺少官方图集: %s" % path)
@@ -775,8 +837,8 @@ class TilesetBuilder:
             count = cols * rows
             self.base[key] = self.firstgid
             for tid in range(count):
-                GID_INFO[self.firstgid + tid] = (png, cols, tid)
-            TYPE_GIDS[key] = [self.firstgid + tid for tid in variants]
+                state.gid_info[self.firstgid + tid] = (png, cols, tid)
+            state.type_gids[key] = [self.firstgid + tid for tid in variants]
 
             lines = ['<tileset firstgid="%d" name="%s" tilewidth="20" tileheight="20" '
                      'tilecount="%d" columns="%d">' % (self.firstgid, name, count, cols),
@@ -808,9 +870,9 @@ class TilesetBuilder:
         count, cols = 18, 3
         self.base["misc"] = self.firstgid
         for tid in range(count):
-            GID_INFO[self.firstgid + tid] = ("misc.png", cols, tid)
+            self.state.gid_info[self.firstgid + tid] = ("misc.png", cols, tid)
         gid = self.firstgid + 4
-        TYPE_GIDS["res_pool"] = [gid]
+        self.state.type_gids["res_pool"] = [gid]
         lines = ['<tileset firstgid="%d" name="misc" tilewidth="20" tileheight="20" '
                  'tilecount="%d" columns="%d">' % (self.firstgid, count, cols),
                  ' <properties>',
@@ -849,9 +911,9 @@ class TilesetBuilder:
         cols, count = 7, 35
         self.base["deco"] = self.firstgid
         for tid in range(count):
-            GID_INFO[self.firstgid + tid] = ("decoration.png", cols, tid)
+            self.state.gid_info[self.firstgid + tid] = ("decoration.png", cols, tid)
         for key, tids in DECO_TILES.items():
-            DECO_GIDS[key] = [self.firstgid + tid for tid in tids]
+            self.state.deco_gids[key] = [self.firstgid + tid for tid in tids]
         lines = ['<tileset firstgid="%d" name="decoration" tilewidth="20" tileheight="20" '
                  'tilecount="%d" columns="%d">' % (self.firstgid, count, cols),
                  ' <properties>',
@@ -901,38 +963,26 @@ class TilesetBuilder:
         return "\n".join(self.xml_parts)
 
 
+_ACTIVE_STATE = None    # 最近一次生成的 TilesetState（模块级快照的拥有者）
 _TS_BASE_XML = None
 TILESET_TOTAL = 0       # 官方图集占用的图块总数；崖沿图块从它之后开始编号
 
 
 def set_wall_attr(attr):
-    """切换山体外墙属性，并让缓存的官方图集 XML 失效以便按新属性重建。"""
-    global WALL_ATTR, _TS_BASE_XML
-    if attr != WALL_ATTR:
-        WALL_ATTR = attr
-        _TS_BASE_XML = None
+    """兼容旧接口：切换山体外墙属性（generate_one 每次新建独立状态）。"""
+    state = _ACTIVE_STATE
+    if state is None or state.wall_attr != attr:
+        state = TilesetState(attr)
+        state.publish()
 
 
 def tileset_xml():
-    """构建（并缓存）图集 XML：官方图集 + 本图实际用到的崖沿图块。
-
-    官方图集固定，缓存一次；崖沿图块随每张地图的台地形状变化，由
-    terrain_to_gids() 生成后再拼到末尾，所以这里每次都带上 _RIDGE_XML。
-    """
-    global _TS_BASE_XML, TILESET_TOTAL
-    if _TS_BASE_XML is None:
-        builder = TilesetBuilder()
-        _TS_BASE_XML = builder.xml()
-        TILESET_TOTAL = builder.firstgid - 1
-        TILESET_BASE.clear()
-        TILESET_BASE.update(builder.base)
-        TYPE_GID_POOL.clear()
-        for tname, (tkey, tids) in TERRAIN_SOURCES.items():
-            base = builder.base.get(tkey)
-            if base is None:
-                continue
-            TYPE_GID_POOL[tname] = [base + t for t in tids]
-    return _TS_BASE_XML + ("\n" + _RIDGE_XML if _RIDGE_XML else "")
+    """返回当前状态的图集 XML：官方图集 + 本图实际用到的崖沿图块。"""
+    state = _ACTIVE_STATE
+    if state is None:
+        state = TilesetState()
+        state.publish()
+    return state.xml()
 
 
 # ---------------------------------------------------------------------------
@@ -2484,7 +2534,7 @@ def carve_gates(grid, seed):
 
 
 def place_resources(grid, spawns, seed, enterable=None, no_pool=None, density=1.0,
-                    cluster_count=2):
+                    cluster_count=2, state=None):
     """在 Items 层摆放资源矿池。
 
     【分布原则】矿池不能"旱的旱死、涝的涝死"。这一版分三步：
@@ -2506,7 +2556,8 @@ def place_resources(grid, spawns, seed, enterable=None, no_pool=None, density=1.
     rs = np.random.RandomState(seed + 4242)
     items = np.zeros((h, w), dtype=np.uint32)
 
-    misc_base = TILESET_BASE.get("misc")
+    tilebase = state.tilebase if state is not None else TILESET_BASE
+    misc_base = tilebase.get("misc")
     if misc_base is None:
         return items, 0, 0
     # 官方矿池 3x3：tile 0~8，行主序，中心 tile4 带 res_pool
@@ -2760,7 +2811,7 @@ def place_resources(grid, spawns, seed, enterable=None, no_pool=None, density=1.
 
 
 def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
-                    bmap=None):
+                    bmap=None, state=None):
     """把地形网格转成 GID 网格（含官方风格的崖沿图块）。
 
     分两步：
@@ -2774,16 +2825,18 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
     雪山用 mountain2snow_ridge……每张图集的 t4 台面色与对应地形底纹逐像素
     一致，所以"山顶换成草地"之后，山和地面是同一种材质，只有崖壁线分得开。
     """
-    tileset_xml()
+    if state is None:
+        state = _ACTIVE_STATE if _ACTIVE_STATE is not None else TilesetState()
+    state.ensure_base()
     h, w = grid.shape
     out = np.zeros((h, w), dtype=np.uint32)
 
-    # ridge 图块号必须在【第一次】用 _ridge_gid 之前定好基数，并把上一次
+    # ridge 图块号必须在【第一次】用 state.ridge_gid 之前定好基数，并把上一次
     # 生成留下的表清空。早先这行放在山体填充之后（2855 行），山体用的
     # mtn1~mtn4 先按旧基数注册、随后被这里 clear 掉，gid 直接指向不存在的
-    # 图块——地图上山体整片变成空洞，只剩外圈崖顶。所有 _ridge_gid 调用
+    # 图块——地图上山体整片变成空洞，只剩外圈崖顶。所有 ridge_gid 调用
     # 都必须在它之后。
-    _reset_ridges(TILESET_TOTAL + 1)
+    state.reset_ridges(state.total + 1)
 
     # 峰顶：最高的那一级台地换成官方 Stone 图集（灰岩峰）
     etype = grid.copy()
@@ -2857,14 +2910,14 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
         # t0——不按地貌换色、不按高度分档、不描边、不压暗。
         # 曾经按 biome 把台面换成草/沙/雪并给山缘留 8 格土色圈，结果是
         # "棕色环 + 绿色心"：绿心读起来是个坑，方向整个反了。
-        out[mask] = np.uint32(_ridge_gid("raw_mtn", 0, 0, block))
+        out[mask] = np.uint32(state.ridge_gid("raw_mtn", 0, 0, block))
 
     for tname, tidx in TYPE.items():
         mask = etype == tidx
         if not mask.any():
             continue
         tkey = TERRAIN_SOURCES.get(tname, ("grass", []))[0]
-        base = int(TILESET_BASE.get(tkey, 1))
+        base = int(state.tilebase.get(tkey, 1))
         src_png, src_cols = TILESET_SRC.get(tkey, ("longgrass.png", 5))
         if tname in ("mountain", "cliff", "peak"):
             # 山体内部：整片铺对应材质图集的 t4（台面）。
@@ -2967,7 +3020,7 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
         for _flag in (True, False):
             _sel = _has_block == _flag
             if _sel.any():
-                out[_wy[_sel], _wx[_sel]] = np.uint32(_ridge_gid("raw_mtn", 0, 0, _flag))
+                out[_wy[_sel], _wx[_sel]] = np.uint32(state.ridge_gid("raw_mtn", 0, 0, _flag))
 
     # ---- 山体内部不画台地崖线 ----
     # mountain ridge 图块靠相邻首尾相接成线，只适合沿网格轴走的官方崖线。
@@ -3023,11 +3076,11 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
             # 这正是用户之前否掉的那个画面。
             if bool(wall_attr[_y, _x]):
                 _fam = "rg%s%d" % (_pre, int(_t))
-                if _fam not in _RIDGE_FAMILIES:
+                if _fam not in state.families:
                     _fam = "flat%s%d" % (_pre, int(_t))
             else:
                 _fam = "flat%s%d" % (_pre, int(_t))
-            out[_y, _x] = _ridge_gid(_fam, 0, 0, bool(wall_attr[_y, _x]))
+            out[_y, _x] = state.ridge_gid(_fam, 0, 0, bool(wall_attr[_y, _x]))
 
     # ---- 陆地地形之间的过渡（官方 A2B_flat 全套）----
     # 按「本格 A、邻格 B」动态选图，文件名 <本格>2<邻格>，铺在本格上、画进邻格色。
@@ -3072,7 +3125,7 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
     # 边界才会像手画的那样收成一条干净的斜线。
     for _k in _LF:
         for _i in range(21):
-            _RIDGE_FAMILIES["lt_%s_%s_%d" % (_k[0], _k[1], _i)] = (_LF[_k], 3, _i, 0.0)
+            state.families["lt_%s_%s_%d" % (_k[0], _k[1], _i)] = (_LF[_k], 3, _i, 0.0)
     # 山脚过渡已经铺在山体最外一圈（wall）上，低地格不再有 ring 需要避开
     _lt_ok = ~mtn_all & ~gate & ~np.isin(etype, WATER_IDS)
     for _y, _x in zip(*np.nonzero(_lt_ok)):
@@ -3116,7 +3169,7 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
         _t = flat_pick(_n4, _nd)
         if _t is None:
             continue
-        out[_y, _x] = _ridge_gid("lt_%s_%s_%d" % (_a, _b, _t), 0, 0, False)
+        out[_y, _x] = state.ridge_gid("lt_%s_%s_%d" % (_a, _b, _t), 0, 0, False)
 
     # ---- 雪岸：从【水面】这一侧铺 ----
     # 官方素材里没有 snow2shallowwater_flat，只有反方向的
@@ -3124,7 +3177,7 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
     # t12~t20 凹角 27%）。所以雪和水的交界只能反过来从水面格铺，
     # 铺在雪格上无图可用——这就是雪地地图海岸线一排 20px 直角台阶的原因。
     for _i in range(21):
-        _RIDGE_FAMILIES["wsnow_%d" % _i] = ("shallowwater2snow_flat.png", 3, _i, 0.0)
+        state.families["wsnow_%d" % _i] = ("shallowwater2snow_flat.png", 3, _i, 0.0)
     _water_cells = np.isin(etype, WATER_IDS)
     _snow = etype == TYPE["snow"]
     if _water_cells.any() and _snow.any():
@@ -3145,7 +3198,7 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
             _t = flat_pick(_n4, _nd)
             if _t is None:
                 continue
-            out[_y, _x] = _ridge_gid("wsnow_%d" % _t, 0, 0, False)
+            out[_y, _x] = state.ridge_gid("wsnow_%d" % _t, 0, 0, False)
 
     # 门：山体里的那段门洞。深处保持固定山体色；贴外界那一端铺官方
     # Mountain↔外界 - Flat 过渡块，门洞才不像直角硬切。
@@ -3171,11 +3224,11 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
         _t = flat_pick(_n4, _nd) if (_n4 or _nd) else None
         if _t is not None:
             _pre = _PN[int(_pre_map[y, x])]
-            out[y, x] = _ridge_gid("flat%s%d" % (_pre, _t), 0, 0, False)
+            out[y, x] = state.ridge_gid("flat%s%d" % (_pre, _t), 0, 0, False)
         else:
-            out[y, x] = _ridge_gid("gate", 0, 0, False)
+            out[y, x] = state.ridge_gid("gate", 0, 0, False)
 
-    _flush_ridges()
+    state.flush_ridges()
     return out
 
 
@@ -3195,7 +3248,8 @@ SHRUB_TIDS = (5, 6, 7, 8, 10, 11, 12, 13, 15, 16, 17, 19, 20, 21, 22)
 TREE_TID = 9
 
 
-def place_decorations(grid, items, spawns, seed, keep_clear=5, gate_mask=None):
+def place_decorations(grid, items, spawns, seed, keep_clear=5, gate_mask=None,
+                      state=None):
     """产出独立装饰层（只含装饰物的新数组），严格对齐官方：草地上放树 + 灌木。
 
     - 树（misc id9，unit=tree）：密度对齐官方 skirmish 中位 12.3/千草地；
@@ -3209,8 +3263,9 @@ def place_decorations(grid, items, spawns, seed, keep_clear=5, gate_mask=None):
     """
     h, w = grid.shape
     rs = np.random.RandomState((seed * 7919 + 13) & 0x7FFFFFFF)
-    misc_base = TILESET_BASE.get("misc")
-    grass_base = TILESET_BASE.get("grass")
+    tilebase = state.tilebase if state is not None else TILESET_BASE
+    misc_base = tilebase.get("misc")
+    grass_base = tilebase.get("grass")
     deco = np.zeros((h, w), dtype=np.uint32)
     if misc_base is None or grass_base is None:
         return deco
@@ -3268,13 +3323,14 @@ def place_decorations(grid, items, spawns, seed, keep_clear=5, gate_mask=None):
     return deco
 
 
-def place_command_centers(spawns, w, h):
+def place_command_centers(spawns, w, h, state=None):
     """在 Units 层为每个出生点铺一个指挥中心图块。
 
     第 i 个玩家用图块 id = i（该图块自带 team=i、unit=commandCenter 属性）。
     """
     units = np.zeros((h, w), dtype=np.uint32)
-    base = TILESET_BASE.get("units")
+    tilebase = state.tilebase if state is not None else TILESET_BASE
+    base = tilebase.get("units")
     if base is None:
         return units
     for i, (x, y) in enumerate(spawns):
@@ -3763,17 +3819,17 @@ def _build_terrain(cfg, ledger):
                          bmap=bmap, land_connected=bool(land_connected)).freeze()
 
 
-def _build_items(cfg, terrain, ledger):
+def _build_items(cfg, terrain, state, ledger):
     """Items 阶段管道：资源层与装饰层各自独立产出，最后按固定优先级合并。"""
     res_items, res_count, n_clusters_placed, cluster_pts = place_resources(
         terrain.grid, terrain.spawns, cfg.seed,
         enterable=terrain.enterable, no_pool=terrain.gate,
-        density=cfg.resource_density, cluster_count=cfg.cluster_count)
+        density=cfg.resource_density, cluster_count=cfg.cluster_count, state=state)
     ledger.checkpoint("资源矿池", items=res_items)
     # 有海军，隔海不算断开。connected 只要求每个出生岛能自给自足：
     # 附近有资源池（place_resources 会为每个基地放 2~3 个），且岛本身
     # 够大（出生点已在 spawn_allowed 里筛过）。
-    res_base = TILESET_BASE.get("misc")
+    res_base = state.tilebase.get("misc")
     if res_base is None:
         connected = True
     else:
@@ -3789,7 +3845,7 @@ def _build_items(cfg, terrain, ledger):
 
     # 装饰物只读地形快照与资源层，产出独立装饰层；与资源层互不写对方数组。
     deco = place_decorations(terrain.grid, res_items, terrain.spawns, cfg.seed,
-                             gate_mask=terrain.gate)
+                             gate_mask=terrain.gate, state=state)
     ledger.checkpoint("装饰物", deco=deco)
     items = res_items.copy()
     _deco = deco > 0
@@ -3797,11 +3853,12 @@ def _build_items(cfg, terrain, ledger):
     return items, res_count, n_clusters_placed, cluster_pts, connected
 
 
-def _render_ground(cfg, terrain, items, ledger):
+def _render_ground(cfg, terrain, items, state, ledger):
     """渲染阶段管道：台地等级 + Ground 层 GID（只读 TerrainResult 与 Items）。"""
     lev = build_levels(terrain.grid, terrain.ms, cfg.seed)
     terrain_gid = terrain_to_gids(terrain.grid, lev, cfg.seed + 77, items,
-                                  terrain.gate, terrain.gate_side, bmap=terrain.bmap)
+                                  terrain.gate, terrain.gate_side,
+                                  bmap=terrain.bmap, state=state)
     ledger.checkpoint("Ground 贴图", terrain=terrain_gid)
     return lev, terrain_gid
 
@@ -3814,15 +3871,15 @@ def generate_one(seed, w, h, players, symmetry="rotational", land_ratio=0.55, re
                            resource_density, biome, cluster_count,
                            label_clusters, hard_walls)
     ledger = StageLedger(enabled=(os.environ.get("MAPGEN_AUDIT") == "1"))
-    # 山体外墙属性：默认 large-cliff；实验开关开启时 lava-cliff（全单位不可通行）。
-    # 必须在 tileset_xml() 之前设置，使官方图集 XML 缓存按新属性重建。
-    set_wall_attr("lava-cliff" if cfg.hard_walls else "large-cliff")
-    tileset_xml()  # 确保 GID_INFO / TYPE_GIDS 已就绪
+    # 每代地图独立一份图集状态；外墙属性决定图集 XML 里的 large/lava-cliff。
+    state = TilesetState("lava-cliff" if cfg.hard_walls else "large-cliff")
+    state.ensure_base()  # 确保 gid_info / type_gids / tilebase 已就绪
 
     terrain = _build_terrain(cfg, ledger)
     items, res_count, n_clusters_placed, cluster_pts, connected = _build_items(
-        cfg, terrain, ledger)
-    lev, terrain_gid = _render_ground(cfg, terrain, items, ledger)
+        cfg, terrain, state, ledger)
+    lev, terrain_gid = _render_ground(cfg, terrain, items, state, ledger)
+    state.publish()  # 同步快照供 tileset_xml() / render_preview() 读取
 
     land = float(np.mean(~np.isin(terrain.grid, list(BLOCK_TYPES)))) * 100
     mountain_pct = float(np.mean(np.isin(
@@ -3831,7 +3888,7 @@ def generate_one(seed, w, h, players, symmetry="rotational", land_ratio=0.55, re
     return {
         "grid": terrain.grid.copy(), "lev": lev, "terrain": terrain_gid,
         "items": items, "spawns": terrain.spawns,
-        "units": place_command_centers(terrain.spawns, cfg.w, cfg.h),
+        "units": place_command_centers(terrain.spawns, cfg.w, cfg.h, state=state),
         "res_count": res_count, "clusters": n_clusters_placed,
         "cluster_pts": cluster_pts if cfg.label_clusters else [],
         "land_pct": land, "connected": bool(connected),

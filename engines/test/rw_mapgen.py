@@ -2475,154 +2475,6 @@ def carve_gates(grid, seed):
     return gate, enterable, side_dir
 
 
-def build_strategy_walls(grid, spawns, seed, level=0, symmetry="rotational",
-                         base_r=6):
-    """在开阔低地上随机点缀少量墙段：直线阻隔带 + 括号形弧墙（坡）。
-
-    只做「略微的战略考量」，大体仍保持随机：位置、朝向、长短、弯曲全由种子
-    决定，仅用几条轻量约束保证不破坏可玩性——
-      * 只落在可通行低地，不与山体/水域重叠，离山体留 1 格缝避免叠成双墙
-      * 不压出生点及其净空区
-      * 每加一段都校验连通：原本互相可达的出生点，加墙后仍须可达
-      * 对称模式下墙段成对镜像/旋转，保证竞技公平
-
-    level: 0=关闭（返回全 False，地图与改动前逐字节一致）/ 1=少 / 2=中 / 3=多
-    返回 wall_mask（bool），由渲染阶段铺官方 A2B ridge 崖壁块并带 large-cliff。
-    """
-    h, w = grid.shape
-    wall = np.zeros((h, w), dtype=bool)
-    if level <= 0:
-        return wall
-
-    from scipy import ndimage as _ndi_s
-    rng = random.Random(int(seed) ^ 0x57A11)
-    block = np.isin(grid, list(BLOCK_TYPES))
-    open_land = ~block
-    # 只落在可通行低地：不与山体/水域重叠即可，允许贴着山脚（坡靠山反而自然），
-    # 靠后面的逐段连通校验兜底，避免把出生点围死或围出封闭圈。
-    safe = open_land.copy()
-    yy, xx = np.mgrid[0:h, 0:w]
-    clear = base_r + 2
-    for sx, sy in spawns:
-        safe &= ((xx - sx) ** 2 + (yy - sy) ** 2) > clear ** 2
-    safe[:2, :] = False
-    safe[-2:, :] = False
-    safe[:, :2] = False
-    safe[:, -2:] = False
-    if safe.sum() < 40:
-        return wall
-
-    conn4 = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=bool)
-    base_lbl, _ = _ndi_s.label(open_land, structure=conn4)
-    base_ids = [int(base_lbl[sy, sx]) for sx, sy in spawns]
-
-    def _sym_points(x, y):
-        if symmetry == "rotational":
-            return [(x, y), (w - 1 - x, h - 1 - y)]
-        if symmetry == "mirror":
-            return [(x, y), (w - 1 - x, y)]
-        return [(x, y)]
-
-    def _connected_ok(trial):
-        walk = open_land & ~trial
-        lbl, _ = _ndi_s.label(walk, structure=conn4)
-        ids = [int(lbl[sy, sx]) for sx, sy in spawns]
-        for i in range(len(ids)):
-            for j in range(i + 1, len(ids)):
-                if base_ids[i] == base_ids[j] and base_ids[i] != 0 and ids[i] != ids[j]:
-                    return False
-        return True
-
-    def _try_add(cells):
-        cand = set()
-        for x, y in cells:
-            if not (0 <= x < w and 0 <= y < h):
-                return False
-            for px, py in _sym_points(x, y):
-                if not safe[py, px]:
-                    return False
-                cand.add((px, py))
-        if len(cand) < 5:
-            return False
-        trial = wall.copy()
-        for px, py in cand:
-            trial[py, px] = True
-        if not _connected_ok(trial):
-            return False
-        wall[:, :] = trial
-        return True
-
-    # 数量随档位与地图尺寸浮动，大体随机
-    scale = max(0.7, min(1.8, float(min(w, h)) / 200.0))
-    n_barrier = max(1, int(round(2.0 * level * scale)))
-    n_slope = max(1, int(round(1.5 * level * scale)))
-
-    def _conn4(cells):
-        """相邻采样点若只对角相接，补一格正交桥，保证墙 4-连通不断线。"""
-        out = []
-        for i, (x, y) in enumerate(cells):
-            if i:
-                px, py = cells[i - 1]
-                if (x, y) != (px, py) and x != px and y != py:
-                    out.append((x, py))
-            out.append((x, y))
-        return out
-
-    def _thicken(cells, nx, ny, prob=0.85):
-        """把细线随机加粗到 2 格，视觉上更像一段崖壁带而非一格细线。"""
-        out = list(cells)
-        for x, y in cells:
-            if rng.random() < prob:
-                out.append((x + nx, y + ny))
-        return out
-
-    # 直线阻隔带：一段墙，可长可短，方向任意，两端敞开
-    placed_b = 0
-    for _ in range(n_barrier * 12):
-        if placed_b >= n_barrier:
-            break
-        x0, y0 = rng.randrange(2, w - 2), rng.randrange(2, h - 2)
-        if not safe[y0, x0]:
-            continue
-        ang = rng.uniform(0, math.pi)
-        length = rng.randint(10, max(12, int(min(w, h) * 0.28)))
-        ca, sa = math.cos(ang), math.sin(ang)
-        cells = [(int(round(x0 + t * ca)), int(round(y0 + t * sa)))
-                 for t in range(length)]
-        cells = _thicken(_conn4(cells), int(round(-sa)), int(round(ca)))
-        if _try_add(cells):
-            placed_b += 1
-
-    # 括号形弧墙（坡）：只凸面一侧是墙，凹面与两端敞开可绕
-    placed_s = 0
-    for _ in range(n_slope * 12):
-        if placed_s >= n_slope:
-            break
-        cx, cy = rng.randrange(10, w - 10), rng.randrange(10, h - 10)
-        r = rng.uniform(max(7.0, min(w, h) * 0.06), max(12.0, min(w, h) * 0.14))
-        a0 = rng.uniform(0, 2 * math.pi)
-        sweep = rng.uniform(1.3, 2.3)  # 约 75°~132°
-        steps = max(8, int(r * sweep))
-        cells = []
-        for i in range(steps + 1):
-            a = a0 + sweep * i / steps
-            cells.append((int(round(cx + r * math.cos(a))),
-                          int(round(cy + r * math.sin(a)))))
-        # 沿半径方向加粗，凸面为墙
-        thick = []
-        for i in range(steps + 1):
-            a = a0 + sweep * i / steps
-            x, y = cells[i]
-            if rng.random() < 0.85:
-                thick.append((x + int(round(math.cos(a))),
-                              y + int(round(math.sin(a)))))
-        cells = _conn4(cells) + thick
-        if _try_add(cells):
-            placed_s += 1
-
-    return wall
-
-
 def place_resources(grid, spawns, seed, enterable=None, no_pool=None, density=1.0,
                     cluster_count=2):
     """在 Items 层摆放资源矿池。
@@ -2900,7 +2752,7 @@ def place_resources(grid, spawns, seed, enterable=None, no_pool=None, density=1.
 
 
 def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
-                    bmap=None, wall_mask=None):
+                    bmap=None):
     """把地形网格转成 GID 网格（含官方风格的崖沿图块）。
 
     分两步：
@@ -3315,16 +3167,6 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
         else:
             out[y, x] = _ridge_gid("gate", 0, 0, False)
 
-    # ---- 独立墙段（阻隔带 / 坡）：统一铺官方山体块，带 large-cliff ----
-    # 墙格已在 grid 里设为 cliff，会走上面的山体外圈逻辑；但 1~2 格宽的细墙
-    # 两侧都是低地，山体外圈方向表按"临低地侧"选半格过渡块，会造成半格草 /
-    # 半格山交替的棋盘感。这里整条墙统一铺官方 mountain.png t0（与现有山体
-    # 内部完全同材质），带 large-cliff 属性：读起来是一整段连续的墙，视觉和
-    # 通行一致，且不用任何自绘图案。山脚的软过渡交给墙格外侧低地格的 flat。
-    extra_wall = wall_mask if wall_mask is not None else np.zeros((h, w), dtype=bool)
-    if extra_wall.any():
-        out[extra_wall] = np.uint32(_ridge_gid("raw_mtn", 0, 0, True))
-
     _flush_ridges()
     return out
 
@@ -3728,7 +3570,7 @@ def apply_biome(grid, biome, seed, symmetry="rotational"):
 
 def generate_one(seed, w, h, players, symmetry="rotational", land_ratio=0.55, relief=1.0,
                  resource_density=1.0, biome="mixed", cluster_count=2,
-                 label_clusters=False, hard_walls=False, strategy_walls=0):
+                 label_clusters=False, hard_walls=False):
     # 山体外墙属性：默认 large-cliff；实验开关开启时 lava-cliff（全单位不可通行）。
     # 必须在 tileset_xml() 之前设置，使官方图集 XML 缓存按新属性重建。
     set_wall_attr("lava-cliff" if hard_walls else "large-cliff")
@@ -3829,15 +3671,6 @@ def generate_one(seed, w, h, players, symmetry="rotational", land_ratio=0.55, re
     # 山体保持完整，现在才开山门：掩码和最终网格逐格一致，不会再被墙吞掉一半。
     gate_mask, enterable_mtn, gate_side = carve_gates(grid, seed)
 
-    # 战略点缀：在开阔低地上随机铺少量墙段（直线阻隔带 + 括号弧墙坡），
-    # 大体仍保持随机，只加几条轻量约束保证不破坏可玩性。放在换肤、资源、
-    # 装饰之前，墙格按 cliff 参与后续渲染与避让；level=0 时全 False，
-    # 不改 grid，地图与改动前逐字节一致。
-    wall_mask = build_strategy_walls(grid, spawns, seed, level=strategy_walls,
-                                     symmetry=symmetry, base_r=base_r)
-    if wall_mask.any():
-        grid[wall_mask] = TYPE["cliff"]
-
     # 所有整形结束（基地平整、山门开凿）之后再统一换肤，基地周围、
     # 门槛等处的草地也会跟着主题走，不会留下绿色圆盘。
     grid, bmap = apply_biome(grid, biome, seed, symmetry)
@@ -3864,7 +3697,7 @@ def generate_one(seed, w, h, players, symmetry="rotational", land_ratio=0.55, re
     deco_count = place_decorations(grid, items, spawns, seed, gate_mask=gate_mask)
     lev = build_levels(grid, ms, seed)
     terrain_gid = terrain_to_gids(grid, lev, seed + 77, items, gate_mask, gate_side,
-                                  bmap=bmap, wall_mask=wall_mask)
+                                  bmap=bmap)
 
     land = float(np.mean(~np.isin(grid, list(BLOCK_TYPES)))) * 100
     mountain_pct = float(np.mean(np.isin(grid, [TYPE["mountain"], TYPE["cliff"], TYPE["peak"]]))) * 100
@@ -3878,7 +3711,6 @@ def generate_one(seed, w, h, players, symmetry="rotational", land_ratio=0.55, re
         "land_connected": bool(land_connected), "mountain_pct": mountain_pct,
         "gate": gate_mask, "gate_side": gate_side,
         "enterable": enterable_mtn, "bmap": bmap,
-        "wall_mask": wall_mask,
     }
 
 

@@ -36,13 +36,11 @@ def generate(job):
      biome, cluster_count, out_dir, name, want_preview, *extra) = job
     label_clusters = bool(extra[0]) if len(extra) > 0 else False
     hard_walls = bool(extra[1]) if len(extra) > 1 else False
-    strategy_walls = int(extra[2] or 0) if len(extra) > 2 else 0
 
     result = mg.generate_one(
         seed_num, w, h, players, symmetry, land, relief,
         resource_density=resources, biome=biome, cluster_count=cluster_count,
-        label_clusters=label_clusters, hard_walls=hard_walls,
-        strategy_walls=strategy_walls)
+        label_clusters=label_clusters, hard_walls=hard_walls)
 
     tmx_path = Path(out_dir) / (name + ".tmx")
     intro = "Seed:%d | %dx%d | %dP | 陆地 %.0f%%" % (

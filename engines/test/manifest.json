@@ -319,34 +319,6 @@
       "help": "山体边缘所有单位都不可通行",
       "generator_arg": true,
       "panel": "advanced"
-    },
-    {
-      "key": "strategy_walls",
-      "label": "战略墙段",
-      "type": "int",
-      "widget": "select",
-      "group": "地形",
-      "default": 0,
-      "options": [
-        {
-          "value": 0,
-          "label": "关闭"
-        },
-        {
-          "value": 1,
-          "label": "少量"
-        },
-        {
-          "value": 2,
-          "label": "适中"
-        },
-        {
-          "value": 3,
-          "label": "较多"
-        }
-      ],
-      "help": "开阔地上随机加几段阻隔带与弧墙，默认关闭",
-      "generator_arg": true
     }
   ]
 }

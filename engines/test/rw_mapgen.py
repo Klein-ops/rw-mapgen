@@ -25,6 +25,7 @@ import random
 import sys
 import zlib
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -1384,6 +1385,7 @@ def smooth_shapes(grid, iters=2):
     只动山体与森林，不动水域（水域的圆角另由浅水过渡图块负责），
     避免把窄海峡或山口封死。
     """
+    grid = grid.copy()  # 写时复制：不修改入参，阶段间零共享可变数据
     from scipy import ndimage as ndi
 
     h, w = grid.shape
@@ -1442,6 +1444,7 @@ def quantize_mountains(grid, block=2, seed=0):
     被削掉的按周围最多的地表回填。spawn、矿、门都在此之后计算，
     因此通行性与贴图始终一致。
     """
+    grid = grid.copy()  # 写时复制
     from scipy import ndimage as ndi
 
     mtn_types = (TYPE["mountain"], TYPE["cliff"], TYPE["peak"])
@@ -1490,6 +1493,7 @@ def smooth_coastline(grid, iters=2, vote=2):
       * 对向邻格同质 = 一格宽的海峡/陆桥，动了会封航道或断沙洲；
       * 小于 15 格的孤立陆块 = 沙洲群，削了会变成一串虚线。
     """
+    grid = grid.copy()  # 写时复制
     water_t = (TYPE["deep"], TYPE["water"], TYPE["shallow"])
     land_t = (TYPE["grass"], TYPE["forest"], TYPE["hill"], TYPE["sand"], TYPE["dirt"])
     from scipy import ndimage as ndi
@@ -1599,6 +1603,7 @@ def fill_tiny_ponds(grid, min_cells=12, inland_max=400):
 
     海岸线、与海连通的湖泊、海峡都不受影响。
     """
+    grid = grid.copy()  # 写时复制
     from scipy import ndimage as ndi
 
     # 只按「非深水」做连通域：浅水塘如果按 deep 一起算，会顺着深海沟
@@ -1649,6 +1654,7 @@ def add_beaches(grid, width=2, seed=0):
     这里把离水 2 格以内的草地/林地改成沙地，形成完整海滩；
     山体/泥土（崖岸、河岸土坡）保持原样。
     """
+    grid = grid.copy()  # 写时复制
     from scipy import ndimage as ndi
 
     water = np.isin(grid, [TYPE["deep"], TYPE["water"], TYPE["shallow"]])
@@ -2069,6 +2075,7 @@ def flatten_area(grid, x, y, radius=6, seed=0):
     极其工整刺眼（用户反馈「一个圈，很奇怪」）。现在半径随角度起伏
     ±30%，边界变成自然的不规则空地；内圈仍保留足够大的平整区放建筑。
     """
+    grid = grid.copy()  # 写时复制
     h, w = grid.shape
     ph1 = ((seed * 2654435761) & 0xFFFF) / 65536.0 * math.tau
     ph2 = ((seed * 1597334677) & 0xFFFF) / 65536.0 * math.tau
@@ -2112,6 +2119,7 @@ def flatten_area(grid, x, y, radius=6, seed=0):
                 # 的深色土环，看起来像护城河（用户截图里的「怪圈」）。
                 if grid[ny, nx] in mtn_set:
                     grid[ny, nx] = TYPE["hill"]
+    return grid
 
 
 def reachable_from(grid, start):
@@ -2889,7 +2897,7 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
     gate = gate_mask if gate_mask is not None else np.zeros((h, w), dtype=bool)
     # 门可以落在山外一格（门槛），所以这里【不能】再和 mtn_all 取交集，
     # 否则门槛会被裁掉、门口又缩回墙里——这正是旧版"只剩两格"的直接原因。
-    gate &= ~np.isin(etype, WATER_IDS)
+    gate = gate & ~np.isin(etype, WATER_IDS)  # 只读入参：不改动调用方的 gate_mask
 
     # ---- 山体的三层结构：最外一圈 / 内部 / 门 ----
     # 铁律：「看着是崖」和「走不进去」必须落在同一批格子上。
@@ -3188,19 +3196,24 @@ TREE_TID = 9
 
 
 def place_decorations(grid, items, spawns, seed, keep_clear=5, gate_mask=None):
-    """在 Items 层铺装饰物，严格对齐官方：草地上放可交互树 + 灌木。
+    """产出独立装饰层（只含装饰物的新数组），严格对齐官方：草地上放树 + 灌木。
 
     - 树（misc id9，unit=tree）：密度对齐官方 skirmish 中位 12.3/千草地；
     - 灌木（longgrass 植被块）：约 3.5/千草地；
     - 只长在草地/森林/丘陵；沙/雪/冰/山按官方保持基本不放；
     - 避开出生点、矿池与山门；用低频噪声做"成片树林 + 大片留白"，不逐点互斥。
+
+    【隔离契约】只读 grid / items / spawns / gate_mask，绝不修改入参；
+    返回的新数组由管道与资源层合并。这样任何新增的 Items 阶段都不会
+    改变装饰物的候选集与随机抽样。
     """
     h, w = grid.shape
     rs = np.random.RandomState((seed * 7919 + 13) & 0x7FFFFFFF)
     misc_base = TILESET_BASE.get("misc")
     grass_base = TILESET_BASE.get("grass")
+    deco = np.zeros((h, w), dtype=np.uint32)
     if misc_base is None or grass_base is None:
-        return 0
+        return deco
 
     # 长树的地块：草地、森林、丘陵（官方树几乎只在草地上）
     tree_land = np.isin(grid, [TYPE["grass"], TYPE["forest"], TYPE["hill"]])
@@ -3222,11 +3235,8 @@ def place_decorations(grid, items, spawns, seed, keep_clear=5, gate_mask=None):
     clump = noise_field(w, h, seed + 60607, max(10, int(min(w, h) / 14)), 3)
     clump = (clump - clump.min()) / max(1e-6, float(clump.max() - clump.min()))
 
-    count = 0
-
     def _place(mask, total, gids, salt):
-        """在 mask 内按 clump 疏密落 total 个物件，返回落点数。"""
-        nonlocal count
+        """在 mask 内按 clump 疏密落 total 个物件，写入独立装饰层。"""
         cand = mask & ~blocked & ~taken
         if not cand.any() or total <= 0:
             return 0
@@ -3241,9 +3251,8 @@ def place_decorations(grid, items, spawns, seed, keep_clear=5, gate_mask=None):
             idx = rs.choice(len(ys), size=n, replace=False)
         sy, sx = ys[idx], xs[idx]
         pick = rs.randint(0, len(gids), size=n)
-        items[sy, sx] = np.array(gids, dtype=np.uint32)[pick]
+        deco[sy, sx] = np.array(gids, dtype=np.uint32)[pick]
         taken[sy, sx] = True
-        count += n
         return n
 
     # 树：只长在草地，密度对齐官方中位。树是单位，strictly 避开出生点。
@@ -3256,7 +3265,7 @@ def place_decorations(grid, items, spawns, seed, keep_clear=5, gate_mask=None):
     n_shrub = int(round(grass_cells * DECO_SHRUB_PER_1K / 1000.0))
     _place(shrub_land, n_shrub, [grass_base + t for t in SHRUB_TIDS], seed + 2)
 
-    return count
+    return deco
 
 
 def place_command_centers(spawns, w, h):
@@ -3446,6 +3455,7 @@ def apply_biome(grid, biome, seed, symmetry="rotational"):
     雪原都是按气候带整片铺开的，不会互相嵌套。现在改成低频分区 + 连通域
     过滤：小于 3% 陆地面积的碎块一律并进邻居，剩下的都是整片。
     """
+    grid = grid.copy()  # 写时复制：换肤只产出新网格，不改入参
     biome = (biome or "mixed").strip().lower()
     if biome not in BIOMES:
         biome = "mixed"
@@ -3568,15 +3578,85 @@ def apply_biome(grid, biome, seed, symmetry="rotational"):
     return grid, bmap
 
 
-def generate_one(seed, w, h, players, symmetry="rotational", land_ratio=0.55, relief=1.0,
-                 resource_density=1.0, biome="mixed", cluster_count=2,
-                 label_clusters=False, hard_walls=False):
-    # 山体外墙属性：默认 large-cliff；实验开关开启时 lava-cliff（全单位不可通行）。
-    # 必须在 tileset_xml() 之前设置，使官方图集 XML 缓存按新属性重建。
-    set_wall_attr("lava-cliff" if hard_walls else "large-cliff")
-    tileset_xml()  # 确保 GID_INFO / TYPE_GIDS 已就绪
-    rng = random.Random(seed)
+# ---------------------------------------------------------------------------
+# 阶段管道与数据契约
+#
+# 稳定性四原则（针对「加新功能却影响旧功能」这类耦合）：
+#   1. 地形阶段产出 TerrainResult 后冻结（数组只读），后续阶段若试图改地形
+#      会立刻报错，而不是静默改变装饰物/资源的抽样分布；
+#   2. 阶段函数只读入参、写时复制，返回新数组，不共享可变全局状态；
+#   3. Items 层由资源层与装饰层各自独立产出，管道末尾按固定优先级合并；
+#      新增 Items 阶段不会改变装饰物的候选集与随机抽样；
+#   4. StageLedger 在 MAPGEN_AUDIT=1 时打印每阶段指纹，便于回归定位。
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class GenerationConfig:
+    """单张地图的全部输入参数，阶段之间只读传递。"""
+    seed: int
+    w: int
+    h: int
+    players: int
+    symmetry: str
+    land_ratio: float
+    relief: float
+    resource_density: float
+    biome: str
+    cluster_count: int
+    label_clusters: bool
+    hard_walls: bool
+
+
+@dataclass(frozen=True)
+class TerrainResult:
+    """地形定型快照：地形阶段的唯一产出，freeze 后全程只读。"""
+    grid: np.ndarray
+    ms: np.ndarray
+    spawns: list
+    gate: np.ndarray
+    enterable: np.ndarray
+    gate_side: np.ndarray
+    bmap: np.ndarray
+    land_connected: bool
+
+    def freeze(self):
+        for arr in (self.grid, self.ms, self.gate, self.enterable,
+                    self.gate_side, self.bmap):
+            arr.flags.writeable = False
+        return self
+
+
+class StageLedger:
+    """阶段账本：默认关闭（零开销），MAPGEN_AUDIT=1 时输出各阶段数据指纹。"""
+    def __init__(self, enabled=False):
+        self.enabled = enabled
+        self.records = []
+
+    @staticmethod
+    def _digest(obj):
+        if isinstance(obj, np.ndarray):
+            return hashlib.sha256(np.ascontiguousarray(obj).tobytes()).hexdigest()[:12]
+        return None
+
+    def checkpoint(self, name, **fields):
+        if not self.enabled:
+            return
+        digests = {}
+        for k, v in fields.items():
+            d = self._digest(v)
+            if d is not None:
+                digests[k] = d
+        self.records.append((name, digests))
+        print("[stage] %-22s %s" % (
+            name, " ".join("%s=%s" % kv for kv in digests.items())))
+
+
+def _build_terrain(cfg, ledger):
+    """地形阶段管道：生成、整形、出生点、山门、换肤，产出并冻结 TerrainResult。"""
+    seed, w, h, players = cfg.seed, cfg.w, cfg.h, cfg.players
+    symmetry, land_ratio, relief = cfg.symmetry, cfg.land_ratio, cfg.relief
     grid, elev, ms = generate_terrain(w, h, seed, land_ratio, relief, symmetry)
+    ledger.checkpoint("地形初稿", grid=grid)
     # 注意：山门【不能】在这里开。此时地形还没对称化、没磨圆、没铺沙滩、
     # 没平整基地，算出来的门到最终地形上必然错位（旧版只剩两格能进就是
     # 这个原因）。山门统一放到所有整形结束之后，见下方 carve_gates。
@@ -3648,7 +3728,7 @@ def generate_one(seed, w, h, players, symmetry="rotational", land_ratio=0.55, re
         for (fx, fy) in _sym_pts(x, y):
             if mtn_core[fy, fx]:
                 continue
-            flatten_area(grid, fx, fy, base_r, seed=seed + i * 7919)
+            grid = flatten_area(grid, fx, fy, base_r, seed=seed + i * 7919)
 
     # 基地出口/出生点连通全交给山门（carve_gates），不再挖走廊：
     # 走廊会在墙上多开一条既非门非墙的缝，两侧山格被误判成墙、封死内部。
@@ -3661,8 +3741,9 @@ def generate_one(seed, w, h, players, symmetry="rotational", land_ratio=0.55, re
         for (fx, fy) in _sym_pts(x, y):
             if mtn_core[fy, fx]:
                 continue
-            flatten_area(grid, fx, fy, base_r, seed=seed + i * 7919)
+            grid = flatten_area(grid, fx, fy, base_r, seed=seed + i * 7919)
     grid = symmetrize_grid(grid, symmetry)
+    ledger.checkpoint("基地平整+对称", grid=grid)
 
     # 统计用：所有出生点是否落在同一块陆地上（隔海不算，海军图正常为 False）。
     land_connected = all(p in reachable_from(grid, base) for p in spawns)
@@ -3670,14 +3751,25 @@ def generate_one(seed, w, h, players, symmetry="rotational", land_ratio=0.55, re
     # 地形到这里彻底定型（对称化 / 磨圆 / 沙滩 / 平整都做完了），
     # 山体保持完整，现在才开山门：掩码和最终网格逐格一致，不会再被墙吞掉一半。
     gate_mask, enterable_mtn, gate_side = carve_gates(grid, seed)
+    ledger.checkpoint("山门", gate=gate_mask)
 
     # 所有整形结束（基地平整、山门开凿）之后再统一换肤，基地周围、
     # 门槛等处的草地也会跟着主题走，不会留下绿色圆盘。
-    grid, bmap = apply_biome(grid, biome, seed, symmetry)
+    grid, bmap = apply_biome(grid, cfg.biome, seed, symmetry)
+    ledger.checkpoint("换肤", grid=grid, bmap=bmap)
 
-    items, res_count, n_clusters_placed, cluster_pts = place_resources(
-        grid, spawns, seed, enterable=enterable_mtn, no_pool=gate_mask,
-        density=resource_density, cluster_count=cluster_count)
+    return TerrainResult(grid=grid, ms=ms, spawns=spawns, gate=gate_mask,
+                         enterable=enterable_mtn, gate_side=gate_side,
+                         bmap=bmap, land_connected=bool(land_connected)).freeze()
+
+
+def _build_items(cfg, terrain, ledger):
+    """Items 阶段管道：资源层与装饰层各自独立产出，最后按固定优先级合并。"""
+    res_items, res_count, n_clusters_placed, cluster_pts = place_resources(
+        terrain.grid, terrain.spawns, cfg.seed,
+        enterable=terrain.enterable, no_pool=terrain.gate,
+        density=cfg.resource_density, cluster_count=cfg.cluster_count)
+    ledger.checkpoint("资源矿池", items=res_items)
     # 有海军，隔海不算断开。connected 只要求每个出生岛能自给自足：
     # 附近有资源池（place_resources 会为每个基地放 2~3 个），且岛本身
     # 够大（出生点已在 spawn_allowed 里筛过）。
@@ -3686,31 +3778,66 @@ def generate_one(seed, w, h, players, symmetry="rotational", land_ratio=0.55, re
         connected = True
     else:
         res_center = res_base + 4
-        rr = max(10, int(min(w, h) * 0.17))
+        rr = max(10, int(min(cfg.w, cfg.h) * 0.17))
         connected = True
-        for sx, sy in spawns:
-            y0, y1 = max(0, sy - rr), min(h, sy + rr + 1)
-            x0, x1 = max(0, sx - rr), min(w, sx + rr + 1)
-            if not (items[y0:y1, x0:x1] == res_center).any():
+        for sx, sy in terrain.spawns:
+            y0, y1 = max(0, sy - rr), min(cfg.h, sy + rr + 1)
+            x0, x1 = max(0, sx - rr), min(cfg.w, sx + rr + 1)
+            if not (res_items[y0:y1, x0:x1] == res_center).any():
                 connected = False
                 break
-    deco_count = place_decorations(grid, items, spawns, seed, gate_mask=gate_mask)
-    lev = build_levels(grid, ms, seed)
-    terrain_gid = terrain_to_gids(grid, lev, seed + 77, items, gate_mask, gate_side,
-                                  bmap=bmap)
 
-    land = float(np.mean(~np.isin(grid, list(BLOCK_TYPES)))) * 100
-    mountain_pct = float(np.mean(np.isin(grid, [TYPE["mountain"], TYPE["cliff"], TYPE["peak"]]))) * 100
+    # 装饰物只读地形快照与资源层，产出独立装饰层；与资源层互不写对方数组。
+    deco = place_decorations(terrain.grid, res_items, terrain.spawns, cfg.seed,
+                             gate_mask=terrain.gate)
+    ledger.checkpoint("装饰物", deco=deco)
+    items = res_items.copy()
+    _deco = deco > 0
+    items[_deco] = deco[_deco]
+    return items, res_count, n_clusters_placed, cluster_pts, connected
+
+
+def _render_ground(cfg, terrain, items, ledger):
+    """渲染阶段管道：台地等级 + Ground 层 GID（只读 TerrainResult 与 Items）。"""
+    lev = build_levels(terrain.grid, terrain.ms, cfg.seed)
+    terrain_gid = terrain_to_gids(terrain.grid, lev, cfg.seed + 77, items,
+                                  terrain.gate, terrain.gate_side, bmap=terrain.bmap)
+    ledger.checkpoint("Ground 贴图", terrain=terrain_gid)
+    return lev, terrain_gid
+
+
+def generate_one(seed, w, h, players, symmetry="rotational", land_ratio=0.55, relief=1.0,
+                 resource_density=1.0, biome="mixed", cluster_count=2,
+                 label_clusters=False, hard_walls=False):
+    """单张地图生成入口：地形 → Items → 渲染三个隔离管道，阶段间只读传递。"""
+    cfg = GenerationConfig(seed, w, h, players, symmetry, land_ratio, relief,
+                           resource_density, biome, cluster_count,
+                           label_clusters, hard_walls)
+    ledger = StageLedger(enabled=(os.environ.get("MAPGEN_AUDIT") == "1"))
+    # 山体外墙属性：默认 large-cliff；实验开关开启时 lava-cliff（全单位不可通行）。
+    # 必须在 tileset_xml() 之前设置，使官方图集 XML 缓存按新属性重建。
+    set_wall_attr("lava-cliff" if cfg.hard_walls else "large-cliff")
+    tileset_xml()  # 确保 GID_INFO / TYPE_GIDS 已就绪
+
+    terrain = _build_terrain(cfg, ledger)
+    items, res_count, n_clusters_placed, cluster_pts, connected = _build_items(
+        cfg, terrain, ledger)
+    lev, terrain_gid = _render_ground(cfg, terrain, items, ledger)
+
+    land = float(np.mean(~np.isin(terrain.grid, list(BLOCK_TYPES)))) * 100
+    mountain_pct = float(np.mean(np.isin(
+        terrain.grid, [TYPE["mountain"], TYPE["cliff"], TYPE["peak"]]))) * 100
 
     return {
-        "grid": grid, "lev": lev, "terrain": terrain_gid, "items": items, "spawns": spawns,
-        "units": place_command_centers(spawns, w, h),
+        "grid": terrain.grid.copy(), "lev": lev, "terrain": terrain_gid,
+        "items": items, "spawns": terrain.spawns,
+        "units": place_command_centers(terrain.spawns, cfg.w, cfg.h),
         "res_count": res_count, "clusters": n_clusters_placed,
-        "cluster_pts": cluster_pts if label_clusters else [],
+        "cluster_pts": cluster_pts if cfg.label_clusters else [],
         "land_pct": land, "connected": bool(connected),
-        "land_connected": bool(land_connected), "mountain_pct": mountain_pct,
-        "gate": gate_mask, "gate_side": gate_side,
-        "enterable": enterable_mtn, "bmap": bmap,
+        "land_connected": terrain.land_connected, "mountain_pct": mountain_pct,
+        "gate": terrain.gate.copy(), "gate_side": terrain.gate_side.copy(),
+        "enterable": terrain.enterable.copy(), "bmap": terrain.bmap.copy(),
     }
 
 

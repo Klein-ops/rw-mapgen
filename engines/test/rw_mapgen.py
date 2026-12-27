@@ -2810,15 +2810,26 @@ def place_resources(grid, spawns, seed, enterable=None, no_pool=None, density=1.
     return items, count, len(placed_clusters), placed_clusters
 
 
+@dataclass(frozen=True)
+class WallGeometry:
+    """山墙几何：一次算出、供山脚/陆地/雪岸/门过渡子阶段只读复用。"""
+    etype: np.ndarray
+    mtn_all: np.ndarray
+    gate: np.ndarray
+    wall: np.ndarray
+    lo_wall: np.ndarray
+    wall_attr: np.ndarray
+    pre_map: np.ndarray
+    pn: tuple
+    water_ids: tuple
+    mtn_ids: tuple
+    h: int
+    w: int
+
+
 def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
                     bmap=None, state=None):
-    """把地形网格转成 GID 网格（含官方风格的崖沿图块）。
-
-    分两步：
-      1) 底色：从整张官方图集的变体里按权重取——纯地表占多数，石块、土坑、
-         花草、灌木按小概率点缀；逐格坐标哈希，同种子完全可复现。
-      2) 崖沿：按台地高度差算出每格「哪几侧更低、哪几侧更高」，换成对应的
-         ridge 图块。
+    """把地形网格转成 GID 网格：底色 → 山墙几何 → 四类过渡，逐阶段渲染。
 
     bmap：整张图的 biome 分区（0 草 / 1 沙 / 2 雪 / 3 泥 / 4 石 / 5 土）。
     山体材质按它选：草山用 mtn2longgrass_ridge、沙山用 mountain2sand_ridge、
@@ -2830,18 +2841,27 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
     state.ensure_base()
     h, w = grid.shape
     out = np.zeros((h, w), dtype=np.uint32)
-
-    # ridge 图块号必须在【第一次】用 state.ridge_gid 之前定好基数，并把上一次
-    # 生成留下的表清空。早先这行放在山体填充之后（2855 行），山体用的
-    # mtn1~mtn4 先按旧基数注册、随后被这里 clear 掉，gid 直接指向不存在的
-    # 图块——地图上山体整片变成空洞，只剩外圈崖顶。所有 ridge_gid 调用
-    # 都必须在它之后。
+    # ridge 图块号必须在第一次用 state.ridge_gid 之前定好基数并清空旧表，
+    # 否则先注册的图块会指向上一代的编号、地图上山体整片变成空洞。
     state.reset_ridges(state.total + 1)
-
-    # 峰顶：最高的那一级台地换成官方 Stone 图集（灰岩峰）
     etype = grid.copy()
     etype[np.isin(grid, [TYPE["mountain"], TYPE["cliff"]]) & (lev >= 4)] = TYPE["peak"]
+    water_ids = (TYPE["deep"], TYPE["water"], TYPE["shallow"])
+    mtn_ids = (TYPE["mountain"], TYPE["cliff"], TYPE["peak"])
 
+    _stage_ground_base(state, etype, seed, out)
+    geom = _stage_wall_geometry(etype, gate_mask, side_dir, h, w, water_ids, mtn_ids)
+    _stage_mountain_ridge(state, geom, out)
+    _stage_land_transitions(state, geom, out)
+    _stage_snow_water(state, geom, out)
+    _stage_gate_transitions(state, geom, out)
+    state.flush_ridges()
+    return out
+
+
+def _stage_ground_base(state, etype, seed, out):
+    """底色：按坐标哈希从官方变体池铺图块，山体铺统一台面。"""
+    h, w = etype.shape
     yy, xx = np.mgrid[0:h, 0:w]
     # 变体哈希用 murmur3 的 finalizer：早先的 (x*A)^(y*B) 再取低位，
     # 相邻坐标会撞到相近的桶，山体上会连成整片"土坑斑"，非常刺眼。
@@ -2868,23 +2888,6 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
         cum /= cum[-1]
         idx = np.searchsorted(cum, rhash[mask], side="right")
         out[mask] = base + tiles[np.minimum(idx, len(tiles) - 1)]
-
-    # 每格所属山体的面积：小山（< 40 格）整块都是坡，用 biome 材质做成
-    # 草丘/沙丘/雪丘；大山内部是台面，回填官方土色。
-    mtn_size = None
-    mtn_dist = None
-    try:
-        from scipy import ndimage as _ndi_sz
-        _mtn_any = np.isin(etype, (TYPE["mountain"], TYPE["cliff"], TYPE["peak"]))
-        if _mtn_any.any():
-            _lab_m, _n_m = _ndi_sz.label(_mtn_any, structure=np.ones((3, 3), bool))
-            _sz = np.bincount(_lab_m.ravel())
-            mtn_size = _sz[_lab_m].astype(np.int32)
-            # 每格到山体外沿的距离：1 = 最外一圈，往里递增。
-            mtn_dist = _ndi_sz.distance_transform_edt(_mtn_any).astype(np.float32)
-    except Exception:
-        mtn_size = None
-        mtn_dist = None
 
     def _face(mask, tid, block=False):
         """把山体格按 biome 铺成对应材质的官方图块。
@@ -2931,26 +2934,18 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
             pool = [(t, 1) for t in TERRAIN_SOURCES.get(tname, ("grass", [0]))[1]]
         _fill(mask, pool, base, src_png, src_cols)
 
-    # ---- 地形过渡图块：山体崖壁 + 官方 A2B flat 过渡 ----
-    # 普通地形之间的圆角全部交给官方 A2B_flat 图集（单侧铺），不再自绘。
-    WATER_IDS = (TYPE["deep"], TYPE["water"], TYPE["shallow"])
-    MTN_IDS = (TYPE["mountain"], TYPE["cliff"], TYPE["peak"])
 
-    # 【不做水面渐变】这一段原来是"深水→中水→浅水→岸线泡沫"的自绘过渡：
-    # 给每个水格在靠浅一侧贴一块程序生成的渐变贴片。它在海面上留下一圈
-    # 深蓝色小方块（贴片的暗角），是纯自绘的东西。
-    # 官方地图整片海就是 shallowwater 的一种图块，没有任何渐变——
-    # 见 5 行说明：77 张官方地图里海面只有一种材质。全部删除。
-
+def _stage_wall_geometry(etype, gate_mask, side_dir, h, w, water_ids, mtn_ids):
+    """山墙几何：墙 / 内壁 / 门 / 低地材质分区，只读计算不写 GID。"""
     # ---- 山的三层结构：墙 / 山体内部 / 门 ----
     # 铁律：崖壁图块只表示「不可通行」。山体内部是能开进去、能放矿的高地，
     # 必须铺普通山体土块（mountain.png 的纯碎石底纹）。之前把内部也铺成
     # 崖壁块，整座山看起来全是墙、实际却能开进去，视觉和通行完全对不上。
-    mtn_all = np.isin(etype, MTN_IDS)
+    mtn_all = np.isin(etype, mtn_ids)
     gate = gate_mask if gate_mask is not None else np.zeros((h, w), dtype=bool)
     # 门可以落在山外一格（门槛），所以这里【不能】再和 mtn_all 取交集，
     # 否则门槛会被裁掉、门口又缩回墙里——这正是旧版"只剩两格"的直接原因。
-    gate = gate & ~np.isin(etype, WATER_IDS)  # 只读入参：不改动调用方的 gate_mask
+    gate = gate & ~np.isin(etype, water_ids)  # 只读入参：不改动调用方的 gate_mask
 
     # ---- 山体的三层结构：最外一圈 / 内部 / 门 ----
     # 铁律：「看着是崖」和「走不进去」必须落在同一批格子上。
@@ -3006,39 +3001,12 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
     if side_dir is not None:
         lo_wall = np.where(wall, lo_wall | side_dir.astype(np.int32), lo_wall)
 
-    # ---- 山体最外一圈：官方原图 mountain t0 + large-cliff 属性 ----
-    # 官方 Hills 地图里 Mountain Mountain - Ridge / mountain2<biome>_ridge 这类
-    # 崖壁块，一格都不铺在山体最外圈（11304 格山体 100% 是 mountain.png 的
-    # t0，崖壁块只占 376 格、出现在内部真有落差的地方）。山与低地的交界
-    # 完全交给山脚那一圈 flat 过渡块。
-    # 我们之前把 ridge 铺在最外圈，得到的是"棕色山体 → 深色描边 → 浅色土坡
-    # → 草地"三层硬拼，缩略图上就是围着山的一圈黑框。
-    # 这里保留 block（large-cliff）：这一圈确实走不进去，属性和画面要对得上。
-    if wall.any():
-        _wy, _wx = np.nonzero(wall)
-        _has_block = wall_attr[_wy, _wx]
-        for _flag in (True, False):
-            _sel = _has_block == _flag
-            if _sel.any():
-                out[_wy[_sel], _wx[_sel]] = np.uint32(state.ridge_gid("raw_mtn", 0, 0, _flag))
-
-    # ---- 山体内部不画台地崖线 ----
-    # mountain ridge 图块靠相邻首尾相接成线，只适合沿网格轴走的官方崖线。
-    # 我们的 lev 边界全是 45° 锯齿，角块首尾差一格接不上，会渲成断续虚线。
-    # 官方 Hills 山体 100% 是 mountain t0，没有真实落差就不硬画——
-    # 山体保持整片 t0，山脚交给 flat 过渡块。
-
-
-    # ---- 山脚过渡：铺在山体最外一圈 ----
-    # flat 铺在【山体格】上，把靠低地那半格画成草，让绿色咬进山体半格；
-    # 铺在低地格上会反过来推出一圈土色带。方向表勿把凹角/补角对调。
-    # 用哪套 flat 看【这一侧低地地形】，不看全图 biome——按 biome 会让
-    # 挨沙滩的山脚套草版，夹出一条绿边。
+    # ---- 低地材质分区：山脚过渡块按这一侧低地地形选套图 ----
     _PN = ("", "s", "w", "d", "h")
     _type_pre = {TYPE["sand"]: 1, TYPE["snow"]: 2, TYPE["dirt"]: 3}
     # 水边用官方 Mountain ShallowWater - Flat（h），不再退化成沙版——
     # 官方的山水交界是水滴咬进岩壁，套沙版会在山脚糊一圈沙色。
-    for _wt in WATER_IDS:
+    for _wt in water_ids:
         _type_pre[_wt] = 4
     _pre_map = np.zeros((h, w), np.uint8)
     _pe = np.pad(etype, 1, mode="edge")
@@ -3049,6 +3017,30 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
         for _tt, _pi in _type_pre.items():
             _sel = (_nb == _tt) & (_pre_map == 0)
             _pre_map[_sel] = _pi
+    return WallGeometry(etype=etype, mtn_all=mtn_all, gate=gate, wall=wall,
+                        lo_wall=lo_wall, wall_attr=wall_attr, pre_map=_pre_map,
+                        pn=_PN, water_ids=water_ids, mtn_ids=mtn_ids, h=h, w=w)
+
+
+def _stage_mountain_ridge(state, geom, out):
+    """山体外圈与山脚过渡：官方原图 + A2B ridge/flat 单侧铺。"""
+    etype, mtn_all, gate = geom.etype, geom.mtn_all, geom.gate
+    wall, lo_wall, wall_attr = geom.wall, geom.lo_wall, geom.wall_attr
+    _pre_map, _PN, h, w = geom.pre_map, geom.pn, geom.h, geom.w
+
+    # ---- 山体最外一圈：官方原图 mountain t0 + large-cliff 属性 ----
+    if wall.any():
+        _wy, _wx = np.nonzero(wall)
+        _has_block = wall_attr[_wy, _wx]
+        for _flag in (True, False):
+            _sel = _has_block == _flag
+            if _sel.any():
+                out[_wy[_sel], _wx[_sel]] = np.uint32(state.ridge_gid("raw_mtn", 0, 0, _flag))
+
+    # ---- 山脚过渡：铺在山体最外一圈 ----
+    # flat 铺在【山体格】上，把靠低地那半格画成草，让绿色咬进山体半格；
+    # 用哪套 flat 看【这一侧低地地形】，不看全图 biome——按 biome 会让
+    # 挨沙滩的山脚套草版，夹出一条绿边。
     # 斜角 / 凹角 / 直边一律走官方表（见文件头 FLAT_SIDE / FLAT_CORNER /
     # FLAT_DIAG 的推导过程）。之前这里对调了凹角块和补角块，凹口被糊上
     # 几乎全绿的 t12/t14/t18/t20，斜角又留成 20px 直角缺口。
@@ -3082,7 +3074,11 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
                 _fam = "flat%s%d" % (_pre, int(_t))
             out[_y, _x] = state.ridge_gid(_fam, 0, 0, bool(wall_attr[_y, _x]))
 
-    # ---- 陆地地形之间的过渡（官方 A2B_flat 全套）----
+
+def _stage_land_transitions(state, geom, out):
+    """陆地地形之间的过渡：官方 A2B_flat 全套（含岸线）。"""
+    etype, mtn_all, gate = geom.etype, geom.mtn_all, geom.gate
+    h, w, water_ids = geom.h, geom.w, geom.water_ids
     # 按「本格 A、邻格 B」动态选图，文件名 <本格>2<邻格>，铺在本格上、画进邻格色。
     # 21 格朝向表由 77 张官方 TMX 量得，所有图集一致：
     #   t1/t3/t5/t7 = B 在南/东/西/北；t0/t2/t6/t8 = B 在 SE/SW/NE/NW
@@ -3114,7 +3110,7 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
                                    ("snow", "snow"), ("dirt", "dirt"))}
     # 邻居是水时统一按浅水处理（全图水面只用 shallowwater 一种图块）。
     # 只参与"邻格"查询：铺过渡块的本格永远是非水的陆地格（_lt_ok 已排除）。
-    for _wt in WATER_IDS:
+    for _wt in water_ids:
         _LC[_wt] = "shallowwater"
     # 方向语义、角块/斜角块的选择全部走文件头的官方表 FLAT_SIDE /
     # FLAT_CORNER / FLAT_DIAG（77 张官方地图 Ground 层全量反查得到）。
@@ -3127,7 +3123,7 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
         for _i in range(21):
             state.families["lt_%s_%s_%d" % (_k[0], _k[1], _i)] = (_LF[_k], 3, _i, 0.0)
     # 山脚过渡已经铺在山体最外一圈（wall）上，低地格不再有 ring 需要避开
-    _lt_ok = ~mtn_all & ~gate & ~np.isin(etype, WATER_IDS)
+    _lt_ok = ~mtn_all & ~gate & ~np.isin(etype, water_ids)
     for _y, _x in zip(*np.nonzero(_lt_ok)):
         _a = _LC.get(int(etype[_y, _x]))
         if _a is None:
@@ -3171,6 +3167,10 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
             continue
         out[_y, _x] = state.ridge_gid("lt_%s_%s_%d" % (_a, _b, _t), 0, 0, False)
 
+
+def _stage_snow_water(state, geom, out):
+    """雪岸：从【水面】这一侧铺官方 shallowwater2snow_flat。"""
+    etype, water_ids = geom.etype, geom.water_ids
     # ---- 雪岸：从【水面】这一侧铺 ----
     # 官方素材里没有 snow2shallowwater_flat，只有反方向的
     # shallowwater2snow_flat（水面那格结一层薄雪壳，t3 的雪在东侧 7%、
@@ -3178,7 +3178,7 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
     # 铺在雪格上无图可用——这就是雪地地图海岸线一排 20px 直角台阶的原因。
     for _i in range(21):
         state.families["wsnow_%d" % _i] = ("shallowwater2snow_flat.png", 3, _i, 0.0)
-    _water_cells = np.isin(etype, WATER_IDS)
+    _water_cells = np.isin(etype, water_ids)
     _snow = etype == TYPE["snow"]
     if _water_cells.any() and _snow.any():
         _ps = np.pad(_snow, 1, mode="constant", constant_values=False)
@@ -3200,6 +3200,11 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
                 continue
             out[_y, _x] = state.ridge_gid("wsnow_%d" % _t, 0, 0, False)
 
+
+def _stage_gate_transitions(state, geom, out):
+    """门洞过渡：贴外界那一端铺官方 Mountain↔外界 flat 过渡块。"""
+    mtn_all, gate = geom.mtn_all, geom.gate
+    _pre_map, _PN = geom.pre_map, geom.pn
     # 门：山体里的那段门洞。深处保持固定山体色；贴外界那一端铺官方
     # Mountain↔外界 - Flat 过渡块，门洞才不像直角硬切。
     # 77 图实测：山开口用直边 t1/t3/t5/t7、凹角 t12/t14/t18/t20（外界色
@@ -3227,9 +3232,6 @@ def terrain_to_gids(grid, lev, seed, items=None, gate_mask=None, side_dir=None,
             out[y, x] = state.ridge_gid("flat%s%d" % (_pre, _t), 0, 0, False)
         else:
             out[y, x] = state.ridge_gid("gate", 0, 0, False)
-
-    state.flush_ridges()
-    return out
 
 
 # 装饰物密度：严格对齐官方 77 张地图（解析 Items 层实测）。

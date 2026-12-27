@@ -29,9 +29,8 @@ rw_mapgen_before.py
 .env
 *.local
 
-# 本地运维、准则与文档，不进源代码仓库
+# 本地运维、准则与备份，不进源代码仓库
 AGENTS.md
-README.md
 serve.sh
 tools/
 /rw_mapgen.py

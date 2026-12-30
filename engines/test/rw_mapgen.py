@@ -1697,6 +1697,33 @@ def fill_tiny_ponds(grid, min_cells=12, inland_max=400):
     return grid
 
 
+def prune_tiny_islands(grid, min_cells=15):
+    """把海里小于 min_cells 格的孤立陆块并回水面。
+
+    分形阈值 + 海岸线噪声会在海平面附近切出一粒粒 1~4 格的碎岛，填上
+    沙滩后就是海面上一堆粉色小方块。smooth_coastline 为了保护沙洲群
+    不把它们削碎，特意跳过了 <15 格的陆块；但保留下来更难看，这里
+    整块清掉。大岛与面积 >=15 的沙洲不受影响。
+    """
+    grid = grid.copy()  # 写时复制
+    from scipy import ndimage as ndi
+
+    land = ~np.isin(grid, [TYPE["deep"], TYPE["water"], TYPE["shallow"]])
+    if not land.any():
+        return grid
+    # 按四邻判陆块：只靠斜角挂在大陆上的 1~2 格沙嘴在游戏里看起来就是
+    # 海里独立的小方块，也一并清掉。
+    lbl, n = ndi.label(land)
+    if n <= 0:
+        return grid
+    sizes = np.bincount(lbl.ravel())
+    sizes[0] = 0
+    tiny = [i for i in range(1, n + 1) if sizes[i] < min_cells]
+    if tiny:
+        grid[np.isin(lbl, tiny)] = TYPE["shallow"]
+    return grid
+
+
 def add_beaches(grid, width=2, seed=0):
     """沿海岸线补一圈连续的沙滩。
 
@@ -1710,6 +1737,31 @@ def add_beaches(grid, width=2, seed=0):
     water = np.isin(grid, [TYPE["deep"], TYPE["water"], TYPE["shallow"]])
     if not water.any():
         return grid
+    # 海岸线平滑/填塘会把原本贴水的沙滩格留在内陆，变成独立的小沙块。
+    # 这些沙块已经连不到任何水面，add_beaches 不会再把它接回海滩，只会
+    # 作为方块留在草地/雪原里（雪沙草交界处的方形沙点就是这个）。这里
+    # 先把「完全不接触水面」的沙块恢复成周围地表；贴水的连续海滩保留。
+    sand = grid == TYPE["sand"]
+    if sand.any():
+        _lab, _n = ndi.label(sand, structure=np.ones((3, 3), bool))
+        if _n:
+            _near_w = ndi.binary_dilation(water, structure=np.ones((3, 3), bool))
+            _keep = set(int(v) for v in np.unique(_lab[_near_w & sand]) if v)
+            _bad_ids = [i for i in range(1, _n + 1) if i not in _keep]
+            _land = (TYPE["grass"], TYPE["forest"], TYPE["hill"], TYPE["dirt"])
+            for _i in _bad_ids:
+                _m = _lab == _i
+                _ys, _xs = np.nonzero(_m)
+                _cnt = {}
+                for _y, _x in zip(_ys.tolist(), _xs.tolist()):
+                    for _dy, _dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                        _ny, _nx = _y + _dy, _x + _dx
+                        if 0 <= _ny < grid.shape[0] and 0 <= _nx < grid.shape[1]:
+                            _v = int(grid[_ny, _nx])
+                            if _v in _land:
+                                _cnt[_v] = _cnt.get(_v, 0) + 1
+                _fill = max(_cnt, key=_cnt.get) if _cnt else TYPE["grass"]
+                grid[_m] = _fill
     d = ndi.distance_transform_edt(~water)
     # 沙滩宽度的起伏必须"慢"：宽度若按 5 格周期跳变，海岸就会一会儿
     # 没沙滩、一会儿两格沙，远看是毛边。改成一次性低频噪声，宽度锁在
@@ -3738,6 +3790,8 @@ def _build_terrain(cfg, ledger):
     # 和沙面、雪面完全不搭，用户明确说不要。60 格以内一律填平，只留真正
     # 的湖（那种才会被当成地形，而不是贴纸）。
     grid = fill_tiny_ponds(grid, inland_max=60)
+    # 清掉海面 1~4 格的碎岛：填沙后会变成散落的粉色方块。
+    grid = prune_tiny_islands(grid, min_cells=15)
     # 沙滩：沿海岸铺 2 格连续沙带（官方海岸的标准结构）
     grid = add_beaches(grid, width=2, seed=seed)
     # 允许出生点分布到所有「够大的」陆块——海岛/多大陆图上，出生点应

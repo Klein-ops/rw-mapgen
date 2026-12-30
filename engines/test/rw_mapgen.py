@@ -3400,8 +3400,27 @@ def layer_xml(name, lid, grid, w, h):
             % (lid, name, w, h, encode_layer(grid)))
 
 
+def _xml_escape(text):
+    return (str(text).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def _property_xml(name, value):
+    """按 Tiled 属性类型输出 <property>；bool/int/float 保留类型便于分析。"""
+    if isinstance(value, bool):
+        ptype, val = "bool", "true" if value else "false"
+    elif isinstance(value, int):
+        ptype, val = "int", str(value)
+    elif isinstance(value, float):
+        ptype, val = "float", repr(value)
+    else:
+        ptype, val = "string", str(value)
+    return '   <property name="%s" type="%s" value="%s"/>' % (
+        _xml_escape(name), ptype, _xml_escape(val))
+
+
 def write_tmx(path, w, h, seed, players, terrain_gid, items, spawns, intro, ts_xml,
-              units=None, cluster_pts=None):
+              units=None, cluster_pts=None, meta=None):
     if units is None:
         units = np.zeros((h, w), dtype=np.uint32)
     cluster_pts = cluster_pts or []
@@ -3415,14 +3434,21 @@ def write_tmx(path, w, h, seed, players, terrain_gid, items, spawns, intro, ts_x
     xml = ['<?xml version="1.0" encoding="UTF-8"?>',
            '<map version="1.2" tiledversion="1.4.3" orientation="orthogonal" '
            'renderorder="right-down" width="%d" height="%d" tilewidth="20" tileheight="20" '
-           'infinite="0" nextlayerid="6" nextobjectid="%d">' % (w, h, next_object_id),
-           ts_xml]
+           'infinite="0" nextlayerid="6" nextobjectid="%d">' % (w, h, next_object_id)]
+    # 地图元数据写在 <map><properties>：不影响图层/GID，且随单张 .tmx 一起流传，
+    # 便于统计分析与反向还原生成参数。meta=None 时输出与旧版逐字节一致。
+    if meta:
+        xml.append(' <properties>')
+        for pname, pval in meta:
+            xml.append(_property_xml(pname, pval))
+        xml.append(' </properties>')
+    xml.append(ts_xml)
     xml.extend(layers)
     xml.append('<objectgroup id="5" name="Triggers">')
     xml.append(' <object id="1" name="map_info" x="0" y="0" width="20" height="20">')
     xml.append('  <properties>')
     xml.append('   <property name="type" value="skirmish"/>')
-    xml.append('   <property name="introText" value="%s"/>' % intro.replace('"', "&quot;"))
+    xml.append('   <property name="introText" value="%s"/>' % _xml_escape(intro))
     xml.append('  </properties>')
     xml.append(' </object>')
     # 资源富集点名称：官方 mapText 对象。不写 activatedBy 即常驻显示，

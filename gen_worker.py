@@ -28,4 +28,8 @@ def generate_one_to_disk(job):
     for p in info["manifest"]["params"]:
         if p.get("generator_arg"):
             inner.append(job.get(p["key"]))
+    # 元数据仅在声明 metadata=true 的引擎上传递；归档版适配器仍只收一个参数
+    meta = job.get("meta")
+    if meta is not None:
+        return adapter.generate(tuple(inner), meta)
     return adapter.generate(tuple(inner))

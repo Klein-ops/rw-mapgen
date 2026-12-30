@@ -209,6 +209,8 @@ def run_generation(task_id, engine_id, p):
                     "resources": resources, "biome": biome,
                     "cluster_count": cluster_count, "out_dir": str(out_dir),
                     "name": name, "want_preview": want_preview,
+                    "meta": build_map_meta(engine_id, p, seed_text, seed_mode,
+                                           s, w, h, i + 1),
                     **extra_args,
                 })
 
@@ -240,7 +242,8 @@ def run_generation(task_id, engine_id, p):
                                       symmetry, land, relief, resources, biome,
                                       cluster_count, results,
                                       engine_name=engine_name, engine_id=engine_id,
-                                      seed_mode=seed_mode)
+                                      seed_mode=seed_mode,
+                                      has_metadata=bool(jobs and jobs[0].get("meta")))
             (out_dir / "manifest.txt").write_text(manifest, encoding="utf-8")
 
             zip_path = WORK / task_id / "maps.zip"
@@ -266,9 +269,46 @@ def run_generation(task_id, engine_id, p):
                     expires_at=time.time() + 120)
 
 
+def build_map_meta(engine_id, p, seed_text, seed_mode, seed_num, w, h, index):
+    """构造写入 .tmx <map><properties> 的元数据（有序 (name, value) 列表）。
+
+    仅当引擎 manifest 声明 metadata=true 时返回；归档版返回 None，输出零变化。
+    只放引擎、原始种子、种子映射信息、实际尺寸与归一化参数，不放时间戳或路径，
+    保证同一组参数反复生成得到逐字节一致的 .tmx，便于分析并反向还原参数。
+    """
+    info = eng.get_engine(engine_id)
+    if not info or not info["manifest"].get("metadata"):
+        return None
+    manifest = info["manifest"]
+    meta = [
+        ("rwgen_version", "1"),
+        ("rwgen_engine", engine_id),
+        ("rwgen_engine_name", manifest.get("name", engine_id)),
+        ("rwgen_seed_mode", seed_mode),
+        ("rwgen_seed_input", seed_text),
+    ]
+    # 启用哈希映射时同时记录映射后的数值种子；原始输入模式下只给原始种子
+    if seed_mode == "hash":
+        meta.append(("rwgen_seed_mapped", seed_num))
+    meta += [
+        ("rwgen_map_width", w),
+        ("rwgen_map_height", h),
+        ("rwgen_batch_index", index),
+    ]
+    for pp in manifest["params"]:
+        k = pp["key"]
+        if k in ("seed", "seed_mode") or pp.get("widget") in ("seed_settings", "batchrand"):
+            continue
+        v = p.get(k)
+        if v is not None:
+            meta.append(("rwgen_" + k, v))
+    return meta
+
+
 def build_manifest(seed_text, count, size_name, w, h, players, symmetry,
                    land, relief, resources, biome, cluster_count, results,
-                   engine_name="地图生成引擎 1.0", engine_id=None, seed_mode="hash"):
+                   engine_name="地图生成引擎 1.0", engine_id=None, seed_mode="hash",
+                   has_metadata=False):
     sym_label = {"rotational": "中心对称", "mirror": "左右镜像", "none": "随机"}.get(
         symmetry, symmetry)
     biome_label = {"mixed": "混合地貌", "temperate": "温带草原",
@@ -294,6 +334,10 @@ def build_manifest(seed_text, count, size_name, w, h, players, symmetry,
            count, size_name, w, h, players, sym_label, land_disp, relief, resources),
         "环境: %s | 资源争夺点: %s" % (biome_label, cluster_label),
         "图集: 官方原版图集（已内嵌）",
+    ]
+    if has_metadata:
+        lines.append("元数据: 每张 .tmx 内嵌 rwgen_* 属性，含引擎、种子与全部生成参数，可反向还原")
+    lines += [
         "",
         "本批文件保留 %d 分钟，到期自动删除。" % max(1, TTL_SECONDS // 60),
         "",

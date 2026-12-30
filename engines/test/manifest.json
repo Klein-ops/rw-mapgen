@@ -4,6 +4,7 @@
   "short": "测试",
   "channel": "testing",
   "description": "",
+  "metadata": true,
   "params": [
     {
       "key": "seed",

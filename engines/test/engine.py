@@ -24,12 +24,13 @@ def resolve_size(size_name, width, height):
     return sizes.get(size_name, sizes["large"])
 
 
-def generate(job):
+def generate(job, meta=None):
     """生成单张地图并落盘，返回元数据。
 
     job 字段：
         seed_num, w, h, players, symmetry, land, relief, resources,
         biome, cluster_count, out_dir, name, want_preview
+    meta: 可选，写入 <map><properties> 的 (name, value) 列表
     """
     # 前 13 项为通用字段；第 14 项起为本引擎 manifest 声明的 generator_arg。
     (seed_num, w, h, players, symmetry, land, relief, resources,
@@ -48,7 +49,7 @@ def generate(job):
     mg.write_tmx(str(tmx_path), w, h, seed_num, players,
                  result["terrain"], result["items"], result["spawns"],
                  intro, mg.tileset_xml(), units=result["units"],
-                 cluster_pts=result.get("cluster_pts", []))
+                 cluster_pts=result.get("cluster_pts", []), meta=meta)
     mg.verify_tmx(str(tmx_path), w, h, players)
 
     if want_preview:

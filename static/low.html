@@ -19,6 +19,7 @@ legend { font-weight: bold; padding: 0 4px; }
 .row input[type=range] { width: 150px; vertical-align: middle; }
 .row .val, .row .help { color: #666; font-size: 12px; margin-left: 6px; }
 .row .help { display: block; margin: 2px 0 0 110px; }
+.row select.seed-mode { width: 84px; margin-left: 4px; font-size: 12px; }
 .check { margin: 5px 0; }
 .check label { margin-left: 4px; }
 .btn { padding: 5px 12px; margin: 4px 6px 4px 0; cursor: pointer; font-size: 14px; }
@@ -236,6 +237,8 @@ legend { font-weight: bold; padding: 0 4px; }
     var row = mk('div', 'row');
     if (p.visible_when) row.setAttribute('data-vis', JSON.stringify(p.visible_when));
     var w = p.widget;
+    // 种子处理方式挂在种子行内，不占独立行
+    if (w === 'seed_settings') return;
     if (w === 'switch') {
       var lab = mk('label', 'check');
       var cb = mk('input');
@@ -348,7 +351,27 @@ legend { font-weight: bold; padding: 0 4px; }
       renderParam(p, gidx[g]);
     }
     for (var j = 0; j < groups.length; j++) paramsBox.appendChild(groups[j]);
+    attachSeedSettings(ps);
     applyVisibility();
+  }
+  function attachSeedSettings(ps) {
+    for (var i = 0; i < ps.length; i++) {
+      var p = ps[i];
+      if (p.widget !== 'seed_settings') continue;
+      var target = form.elements[p.attach_to || 'seed'];
+      if (!target) continue;
+      var sel = mk('select', 'seed-mode');
+      sel.name = p.key;
+      sel.title = p.popup_title || '种子设置';
+      var opts = p.options || [];
+      for (var j = 0; j < opts.length; j++) {
+        var op = mk('option', null, opts[j].label);
+        op.value = opts[j].value;
+        sel.appendChild(op);
+      }
+      sel.value = p.default;
+      target.parentNode.appendChild(sel);
+    }
   }
   function selectEngine(id) {
     var eng = engineMap[id] || engines[0];

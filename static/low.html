@@ -351,18 +351,58 @@ legend { font-weight: bold; padding: 0 4px; }
       renderParam(p, gidx[g]);
     }
     for (var j = 0; j < groups.length; j++) paramsBox.appendChild(groups[j]);
-    attachSeedSettings(ps);
+    attachSeedSettings(eng, ps);
     applyVisibility();
   }
-  function attachSeedSettings(ps) {
+  function formatConstraintText(text, then, value, count) {
+    return String(text || '').replace(/\{([a-z_]+)\}/g, function (_, k) {
+      var v = k === 'value' ? value : (k === 'count' ? count : (then || {})[k]);
+      return v === undefined ? '{' + k + '}' : String(v);
+    });
+  }
+  function validateConstraints(eng, values) {
+    var list = (eng && eng.constraints) || [];
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      if (String(values[c.when.key]) !== String(c.when.equals)) continue;
+      var then = c.then || {}, field = then.field;
+      var raw = String(values[field] == null ? '' : values[field]).replace(/^\s+|\s+$/g, '');
+      var count = parseInt(values[then.count_field || 'count'], 10) || 1;
+      var rx = then.pattern ? new RegExp(then.pattern) : null;
+      var problem = '';
+      if (rx && !rx.test(raw)) problem = 'pattern';
+      else if (then.min !== undefined || then.max !== undefined) {
+        var n = Number(raw);
+        if (!isFinite(n) || Math.floor(n) !== n ||
+            (then.min !== undefined && n < then.min) ||
+            (then.max !== undefined && n > then.max)) problem = 'range';
+      }
+      if (!problem && then.batch_max !== undefined) {
+        var n2 = Number(raw);
+        if (!isFinite(n2) || n2 + Math.max(0, count - 1) > then.batch_max) problem = 'batch';
+      }
+      if (problem) {
+        var msgs = then.messages || {};
+        var tpl = msgs[problem] || then.message || '参数「' + field + '」不满足约束';
+        return formatConstraintText(tpl, then, values[field], count);
+      }
+    }
+    return null;
+  }
+  function attachSeedSettings(eng, ps) {
     for (var i = 0; i < ps.length; i++) {
       var p = ps[i];
       if (p.widget !== 'seed_settings') continue;
       var target = form.elements[p.attach_to || 'seed'];
       if (!target) continue;
+      var decl = null, cl = eng.constraints || [];
+      for (var k = 0; k < cl.length; k++) {
+        if (cl[k].then && cl[k].then.field === (p.attach_to || 'seed')) { decl = cl[k]; break; }
+      }
+      var then = decl ? decl.then : {};
       var sel = mk('select', 'seed-mode');
       sel.name = p.key;
-      sel.title = p.popup_note || p.popup_title || '种子设置';
+      sel.title = formatConstraintText(p.popup_note, then) || p.popup_title || '种子设置';
       var opts = p.options || [];
       for (var j = 0; j < opts.length; j++) {
         var op = mk('option', null, opts[j].label);
@@ -555,20 +595,18 @@ legend { font-weight: bold; padding: 0 4px; }
     if (e && e.preventDefault) e.preventDefault();
     var engineId = engineSel.value;
     var body = collectBody(engineId);
-    // 原始输入模式严格校验，不静默回退哈希
-    var sm = getValue(findParam(current, 'seed_mode'));
-    if (sm === 'raw') {
-      var raw = String(getValue(findParam(current, 'seed')) || '').replace(/^\s+|\s+$/g, '');
-      if (!/^[0-9]{1,10}$/.test(raw) || Number(raw) > 4294967295) {
-        setMsg('原始输入模式只接受 0~4294967295 的十进制整数；中文/字母请改选「哈希映射」', true);
-        return false;
-      }
-      var cnt = parseInt(getValue(findParam(current, 'count')), 10) || 1;
-      if (Number(raw) + cnt - 1 > 4294967295) {
-        setMsg('原始输入批量顺延会超出 32 位上限 4294967295，请减小种子或数量', true);
-        return false;
+    // 提交前按 manifest.constraints 声明即时校验，与后端 pydantic 同源
+    var values = {};
+    for (var i = 0; i < (current.constraints || []).length; i++) {
+      var c = current.constraints[i];
+      var keys = [c.when.key, c.then.field, c.then.count_field || 'count'];
+      for (var j = 0; j < keys.length; j++) {
+        var pp = findParam(current, keys[j]);
+        if (pp) values[keys[j]] = getValue(pp);
       }
     }
+    var cErr = validateConstraints(current, values);
+    if (cErr) { setMsg(cErr, true); return false; }
     submitBtn.disabled = true;
     resultBox.hidden = true;
     setMsg('正在提交…');

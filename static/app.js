@@ -612,12 +612,57 @@
 
   /* 种子处理方式：配置驱动的小设置按钮，挂在种子输入框旁，不占独立表单行。
      默认值/选项全来自 manifest；归档版未声明该参数就不渲染也不提交。 */
+  /* ── 声明式约束文案与校验（与后端共用 manifest.constraints）────── */
+
+  function formatConstraintText(text, then, value, count) {
+    return String(text || '').replace(/\{([a-z_]+)\}/g, (_, k) => {
+      const v = k === 'value' ? value : (k === 'count' ? count : (then || {})[k]);
+      return v === undefined ? '{' + k + '}' : String(v);
+    });
+  }
+
+  function validateConstraints(engine, values) {
+    const list = (engine && engine.constraints) || [];
+    for (const c of list) {
+      if (String(values[c.when.key]) !== String(c.when.equals)) continue;
+      const then = c.then || {};
+      const field = then.field;
+      const raw = String(values[field] == null ? '' : values[field]).trim();
+      const count = parseInt(values[then.count_field || 'count'], 10) || 1;
+      const problems = [];
+      const rx = then.pattern ? new RegExp(then.pattern) : null;
+      if (rx && !rx.test(raw)) {
+        problems.push('pattern');
+      } else if (then.min !== undefined || then.max !== undefined) {
+        const n = Number(raw);
+        if (!Number.isSafeInteger(n) ||
+            (then.min !== undefined && n < then.min) ||
+            (then.max !== undefined && n > then.max)) problems.push('range');
+      }
+      if (!problems.length && then.batch_max !== undefined) {
+        const n = Number(raw);
+        if (!Number.isSafeInteger(n) || n + Math.max(0, count - 1) > then.batch_max) {
+          problems.push('batch');
+        }
+      }
+      if (problems.length) {
+        const tpl = (then.messages || {})[problems[0]] || then.message ||
+          '参数「' + field + '」不满足约束';
+        return formatConstraintText(tpl, then, values[field], count);
+      }
+    }
+    return null;
+  }
+
   function attachSeedSettings(engine) {
     const p = (engine.params || []).find((x) => x.widget === 'seed_settings');
     if (!p) return;
     const seedInput = form.querySelector('[name="' + (p.attach_to || 'seed') + '"]');
     if (!seedInput) return;
     const row = seedInput.parentNode;
+    const decl = (engine.constraints || []).find(
+      (c) => c.then && c.then.field === (p.attach_to || 'seed'));
+    const then = decl ? decl.then : {};
 
     const hidden = el('input');
     hidden.type = 'hidden'; hidden.name = p.key; hidden.value = p.default;
@@ -645,7 +690,7 @@
       lab.appendChild(input);
       const txt = el('span', 'opt-text');
       txt.appendChild(el('b', null, o.label));
-      if (o.desc) txt.appendChild(el('em', null, o.desc));
+      if (o.desc) txt.appendChild(el('em', null, formatConstraintText(o.desc, then)));
       lab.appendChild(txt);
       list.appendChild(lab);
     });
@@ -661,7 +706,8 @@
     });
 
     seedFields.appendChild(el('p', 'seed-cfg-note',
-      p.popup_note || '决定种子输入如何转成生成用的数值种子'));
+      formatConstraintText(p.popup_note, then) ||
+      '决定种子输入如何转成生成用的数值种子'));
     seedFields.appendChild(list);
     row.insertBefore(btn, seedInput.nextSibling);
     form.appendChild(hidden);
@@ -1110,23 +1156,11 @@
 
   /* ── 生成流程 ─────────────────────────── */
 
-  /* 原始输入模式严格校验：只接受 0~4294967295 的十进制整数，
-     非法输入当场提示，绝不静默回退哈希（后端同样会再校验一次）。 */
-  function validateSeedMode(fd) {
-    if (fd.get('seed_mode') !== 'raw') return null;
-    const raw = String(fd.get('seed') || '').trim();
-    if (!/^[0-9]+$/.test(raw)) {
-      return '原始输入模式只接受 0~4294967295 的十进制整数；中文/字母请改选「哈希映射」';
-    }
-    const base = Number(raw);
-    if (!Number.isSafeInteger(base) || base > 4294967295) {
-      return '原始输入超出 32 位上限 4294967295';
-    }
-    const count = parseInt(fd.get('count'), 10) || 1;
-    if (base + count - 1 > 4294967295) {
-      return '原始输入批量顺延会超出 32 位上限 4294967295，请减小种子或数量';
-    }
-    return null;
+  /* 提交前即时校验：直接执行 manifest.constraints 声明，与后端 pydantic 同源。 */
+  function formValues(fd) {
+    const values = {};
+    fd.forEach((v, k) => { values[k] = v; });
+    return values;
   }
 
   form.addEventListener('submit', async (e) => {
@@ -1158,7 +1192,7 @@
       }
     });
 
-    const seedErr = validateSeedMode(fd);
+    const seedErr = validateConstraints(currentEngine, formValues(fd));
     if (seedErr) {
       progressWrap.hidden = true;
       setBusy(false);

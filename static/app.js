@@ -743,7 +743,7 @@
     if (sheetOverlay.hidden) openSheet('高级选项', advancedFields); else closeSheet();
   });
   sheetOverlay.addEventListener('click', (e) => {
-    if (e.target.hasAttribute('data-sheet-close')) closeSheet();
+    if (e.target.closest('[data-sheet-close]')) closeSheet();
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
@@ -1103,7 +1103,7 @@
       if (historyOverlay.hidden) openHistory(); else closeHistory();
     });
     historyOverlay.addEventListener('click', (e) => {
-      if (e.target.hasAttribute('data-sheet-close')) closeHistory();
+      if (e.target.closest('[data-sheet-close]')) closeHistory();
     });
   }
 

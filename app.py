@@ -64,6 +64,15 @@ class FreshStaticFiles(StaticFiles):
 app = FastAPI(title="铁锈战争地图生成器")
 app.mount("/static", FreshStaticFiles(directory=str(BASE / "static")), name="static")
 
+
+@app.middleware("http")
+async def json_charset(request, call_next):
+    resp = await call_next(request)
+    ct = resp.headers.get("content-type", "")
+    if ct.startswith("application/json") and "charset=" not in ct.lower():
+        resp.headers["content-type"] = ct + "; charset=utf-8"
+    return resp
+
 # 图集 XML 里含每张图各自的崖沿图块，必须在 generate_one 之后再取，
 # 不能在启动时缓存——否则 TMX 会引用到未声明的 GID。
 LOCK = threading.Lock()

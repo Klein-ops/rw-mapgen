@@ -147,13 +147,17 @@ legend { font-weight: bold; padding: 0 4px; }
     if (body) x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
     x.onreadystatechange = function () {
       if (x.readyState !== 4) return;
-      var data = null, status = 0;
+      var data = null, status = 0, raw = '';
       try {
         status = x.status;
-        data = JSON.parse(x.responseText);
+        raw = x.responseText;
+        data = JSON.parse(raw);
       } catch (e) { data = null; }
       if (status >= 200 && status < 300 && data) finish(data, null);
-      else finish(data, (data && data.error) || ('请求失败 ' + status));
+      else if (data && data.error) finish(data, data.error);
+      else if (status >= 200 && status < 300) {
+        finish(data, raw ? ('响应解析失败 ' + status) : ('响应为空 ' + status));
+      } else finish(data, '请求失败 ' + status);
     };
     x.onerror = function () { finish(null, '网络请求失败'); };
     x.ontimeout = function () { finish(null, '请求超时'); };

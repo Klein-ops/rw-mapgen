@@ -5,6 +5,24 @@
   "channel": "testing",
   "description": "",
   "metadata": true,
+  "constraints": [
+    {
+      "when": { "key": "seed_mode", "equals": "raw" },
+      "then": {
+        "field": "seed",
+        "pattern": "^[0-9]+$",
+        "min": 0,
+        "max": 4294967295,
+        "batch_max": 4294967295,
+        "count_field": "count",
+        "messages": {
+          "pattern": "原始输入模式只接受 0~{max} 的十进制整数，当前输入：{value}（中文/字母请改选「哈希映射」）",
+          "range": "原始输入超出 {max} 上限：{value}",
+          "batch": "原始输入 {value} 批量 {count} 张会超出 {batch_max} 上限，请减小种子或数量"
+        }
+      }
+    }
+  ],
   "params": [
     {
       "key": "seed",
@@ -30,7 +48,7 @@
       "group": "基础",
       "default": "hash",
       "popup_title": "种子设置",
-      "popup_note": "选择种子输入如何转成生成用的数值种子；原始输入不做哈希，只接受 0–4294967295 的整数",
+      "popup_note": "选择种子输入如何转成生成用的数值种子；原始输入不做哈希，只接受 0–{max} 的整数",
       "options": [
         {
           "value": "hash",
@@ -40,7 +58,7 @@
         {
           "value": "raw",
           "label": "原始输入",
-          "desc": "仅接受 0–4294967295 的十进制整数，直接作为数值种子，不做哈希回退"
+          "desc": "仅接受 0–{max} 的十进制整数，直接作为数值种子，不做哈希回退"
         }
       ]
     },

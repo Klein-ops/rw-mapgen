@@ -9,7 +9,6 @@ import copy
 import hashlib
 import multiprocessing as mp
 import os
-import re
 import shutil
 import threading
 import time
@@ -21,6 +20,8 @@ from pathlib import Path
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from typing import Annotated
+from pydantic import Field, StringConstraints, TypeAdapter, ValidationError
 
 import engines as eng
 from gen_worker import generate_one_to_disk
@@ -70,30 +71,9 @@ TASKS = {}
 
 
 SEED_RAW_MAX = (1 << 32) - 1
-SEED_RAW_DIGITS = re.compile(r"[0-9]+")
-
-
-def validate_seed_input(seed_text, seed_mode, count=1):
-    """严格校验种子输入；hash 模式接受任意文本，raw 模式只接受 32 位十进制整数。
-
-    原始输入模式绝不静默回退哈希：非数字、负数或越界都明确报错，
-    批量顺延 base + count - 1 也不得超过 32 位上限。
-    """
-    if seed_mode != "raw":
-        return
-    s = str(seed_text).strip()
-    if not SEED_RAW_DIGITS.fullmatch(s):
-        raise ValueError(
-            "原始输入模式只接受 0~%d 的十进制整数，当前输入：%s（中文/字母请改选「哈希映射」）"
-            % (SEED_RAW_MAX, seed_text))
-    base = int(s)
-    if base > SEED_RAW_MAX:
-        raise ValueError(
-            "原始输入超出 32 位上限 %d：%s" % (SEED_RAW_MAX, seed_text))
-    if base + max(0, count - 1) > SEED_RAW_MAX:
-        raise ValueError(
-            "原始输入 %d 批量 %d 张会超出 32 位上限 %d，请减小种子或数量"
-            % (base, count, SEED_RAW_MAX))
+# 底层数值安全边界由 pydantic 类型声明校验；面向用户的规则在 manifest.constraints 里
+_RAW_DIGITS = TypeAdapter(Annotated[str, StringConstraints(pattern=r"^[0-9]+$")])
+_RAW_UINT32 = TypeAdapter(Annotated[int, Field(ge=0, le=SEED_RAW_MAX)])
 
 
 def derive_seed(text, index=0, mode="hash"):
@@ -106,14 +86,12 @@ def derive_seed(text, index=0, mode="hash"):
     """
     if mode == "raw":
         s = str(text).strip()
-        if not SEED_RAW_DIGITS.fullmatch(s):
-            raise ValueError(
-                "原始输入模式只接受 0~%d 的十进制整数：%s" % (SEED_RAW_MAX, text))
-        base = int(s)
-        if base > SEED_RAW_MAX or base + index > SEED_RAW_MAX:
-            raise ValueError(
-                "原始输入超出 32 位上限 %d：%s" % (SEED_RAW_MAX, text))
-        return base + index
+        try:
+            _RAW_DIGITS.validate_python(s)
+            base = _RAW_UINT32.validate_python(int(s))
+            return _RAW_UINT32.validate_python(base + index)
+        except ValidationError as exc:
+            raise ValueError("原始输入不是合法的 32 位十进制整数：%s" % text) from exc
     raw = ("%s#%d" % (text, index)).encode("utf-8")
     digest = hashlib.blake2b(raw, digest_size=4).digest()
     return int.from_bytes(digest, "little")
@@ -171,16 +149,19 @@ async def generate(request: Request):
     if eng.get_engine(engine_id) is None:
         engine_id = eng.default_engine_id()
 
-    # 按引擎声明归一化（越界裁剪 / 枚举回退 / 条件隐藏 / 丢弃未声明参数）
-    p = eng.normalize(engine_id, form_dict)
+    # 按引擎 manifest 用 pydantic 动态模型归一化并校验；
+    # 违反声明式约束（如 raw 模式输入中文）返回 400 JSON 错误
+    try:
+        p = eng.normalize(engine_id, form_dict)
+    except ValidationError as exc:
+        msg = exc.errors()[0]["msg"]
+        if msg.startswith("Value error, "):
+            msg = msg[len("Value error, "):]
+        return JSONResponse({"error": msg}, status_code=400)
 
     seed_text = str(p.get("seed") or "").strip() or "2024"
     count = int(p.get("count") or 1)
     seed_mode = seed_mode_of(engine_id, p)
-    try:
-        validate_seed_input(seed_text, seed_mode, count)
-    except ValueError as exc:
-        return JSONResponse({"error": str(exc)}, status_code=400)
 
     task_id = uuid.uuid4().hex[:12]
     task_dir = WORK / task_id

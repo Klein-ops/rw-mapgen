@@ -8,15 +8,20 @@
         engine.py       适配器：把归一化参数交给本引擎的 rw_mapgen 生成地图
 
 设计目标：
-  - 归档版（channel=stable）只读，永不被后续改动影响 —— 代码物理隔离在自己目录里。
-  - 测试版（channel=testing）唯一，所有新改动只落在它上面。
+  - 归档版（channel=stable）的**生成结果**永不变 —— 代码物理隔离在自己目录里，
+    校验/配置层可以重构，但必须逐字节复现旧引擎输出（tools/engines_baseline.py 护栏）。
+  - 测试版（channel=testing）唯一，所有新功能只落在它上面。
   - 发布新版本 = 复制测试版目录成新目录、改 manifest 元信息，绝不改旧版。
   - 新增引擎无需改本文件：自动扫描 engines/ 下所有含 manifest.json 的子目录。
+  - manifest 结构由 manifest.schema.json（jsonschema）校验，参数归一化与跨字段
+    约束由 validation.py（pydantic v2 动态模型）按声明执行。
 """
 import json
 import importlib.util
 import sys
 from pathlib import Path
+
+from . import validation
 
 ENGINES_DIR = Path(__file__).resolve().parent
 DEFAULT_CONFIG = ENGINES_DIR / "default_engine.json"
@@ -29,15 +34,10 @@ _REGISTRY = None
 def _read_manifest(path):
     with open(path, encoding="utf-8") as f:
         m = json.load(f)
-    required = ("id", "name", "channel", "params")
-    for k in required:
-        if k not in m:
-            raise ValueError("manifest 缺字段 %s: %s" % (k, path))
-    if m["channel"] not in ("stable", "testing"):
-        raise ValueError("channel 必须是 stable/testing: %s" % path)
-    keys = [p["key"] for p in m["params"]]
-    if len(keys) != len(set(keys)):
-        raise ValueError("参数 key 重复: %s" % path)
+    try:
+        validation.check_manifest(m)
+    except ValueError as exc:
+        raise ValueError("%s: %s" % (path, exc)) from exc
     return m
 
 
@@ -79,6 +79,7 @@ def list_engines():
             "channel": m["channel"],
             "description": m.get("description", ""),
             "params": m["params"],
+            "constraints": m.get("constraints", []),
         })
     items.sort(key=lambda e: (order.get(e["channel"], 9), e["id"]))
     return items
@@ -199,67 +200,15 @@ def load_adapter(engine_id):
 
 
 def normalize(engine_id, form_dict):
-    """按引擎的 manifest 参数声明，把提交表单 dict 归一化。
+    """按引擎 manifest 用 pydantic 动态模型校验并归一化表单。
 
-    - 只接受声明过的参数（未声明的一律丢弃 —— 这正是"不同引擎参数不一样"）。
-    - 按 type 转换：int / float / bool / str。
-    - 越界的数值裁剪到 [min, max]；枚举值不在 options 内则回退到默认值。
-    - 缺失参数用 manifest 的 default。
-    - visible_when 不满足的参数保留默认值，不参与生成（避免隐藏字段污染）。
-    返回归一化后的 dict。
+    - 只接受声明过的参数（未声明的一律丢弃）。
+    - 按 type 转换、数值裁剪到 [min, max]、枚举非法回退默认、缺失取默认、
+      visible_when 条件隐藏回退默认。
+    - manifest 声明的 constraints（跨字段约束）由 pydantic 严格执行，
+      违反时抛 pydantic.ValidationError。
     """
     info = get_engine(engine_id)
     if info is None:
         raise ValueError("未知引擎: %s" % engine_id)
-    params = info["manifest"]["params"]
-    by_key = {p["key"]: p for p in params}
-    out = {}
-
-    # 第一遍：取值并转换
-    for p in params:
-        key = p["key"]
-        raw = form_dict.get(key, None)
-        if raw is None or raw == "":
-            out[key] = p.get("default")
-            continue
-        typ = p.get("type", "str")
-        try:
-            if typ == "int":
-                val = int(float(raw))
-            elif typ == "float":
-                val = float(raw)
-            elif typ == "bool":
-                if isinstance(raw, bool):
-                    val = raw
-                else:
-                    val = str(raw).strip().lower() in ("1", "true", "yes", "on")
-            else:
-                val = str(raw)
-        except (ValueError, TypeError):
-            val = p.get("default")
-
-        # 数值裁剪
-        if typ in ("int", "float") and val is not None:
-            if "min" in p:
-                val = max(p["min"], val)
-            if "max" in p:
-                val = min(p["max"], val)
-
-        # 枚举校验
-        if "options" in p:
-            allowed = [o["value"] for o in p["options"]]
-            if val not in allowed:
-                val = p.get("default")
-
-        out[key] = val
-
-    # 第二遍：visible_when 不满足的参数回退默认值（条件隐藏的字段不算用户输入）
-    for p in params:
-        vw = p.get("visible_when")
-        if not vw:
-            continue
-        ctrl = out.get(vw.get("key"))
-        if ctrl != vw.get("equals"):
-            out[p["key"]] = p.get("default")
-
-    return out
+    return validation.parse_form(info["manifest"], form_dict)

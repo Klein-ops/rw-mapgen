@@ -19,7 +19,7 @@ legend { font-weight: bold; padding: 0 4px; }
 .row input[type=range] { width: 150px; vertical-align: middle; }
 .row .val, .row .help { color: #666; font-size: 12px; margin-left: 6px; }
 .row .help { display: block; margin: 2px 0 0 110px; }
-.row select.seed-mode { width: 84px; margin-left: 4px; font-size: 12px; }
+.row select.seed-mode { width: 92px; margin-left: 4px; }
 .check { margin: 5px 0; }
 .check label { margin-left: 4px; }
 .btn { padding: 5px 12px; margin: 4px 6px 4px 0; cursor: pointer; font-size: 14px; }
@@ -135,16 +135,33 @@ legend { font-weight: bold; padding: 0 4px; }
   }
   function req(url, body, cb) {
     var x = new XMLHttpRequest();
+    var done = false;
+    function finish(data, err) {
+      if (done) return;
+      done = true;
+      try { cb(data, err); } catch (e) {
+        setMsg('加载失败：' + (e && e.message ? e.message : '未知错误'), true);
+      }
+    }
     x.open(body ? 'POST' : 'GET', api(url), true);
     if (body) x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
     x.onreadystatechange = function () {
       if (x.readyState !== 4) return;
-      var data;
-      try { data = JSON.parse(x.responseText); } catch (e) { data = null; }
-      if (x.status >= 200 && x.status < 300 && data) cb(data, null);
-      else cb(data, (data && data.error) || ('请求失败 ' + x.status));
+      var data = null, status = 0;
+      try {
+        status = x.status;
+        data = JSON.parse(x.responseText);
+      } catch (e) { data = null; }
+      if (status >= 200 && status < 300 && data) finish(data, null);
+      else finish(data, (data && data.error) || ('请求失败 ' + status));
     };
-    x.send(body || null);
+    x.onerror = function () { finish(null, '网络请求失败'); };
+    x.ontimeout = function () { finish(null, '请求超时'); };
+    try { x.timeout = 20000; } catch (e) {}
+    setTimeout(function () { if (!done) finish(null, '请求超时'); }, 25000);
+    try { x.send(body || null); } catch (e) {
+      finish(null, '请求失败：' + (e && e.message ? e.message : '无法发送'));
+    }
   }
 
   var engines = [];

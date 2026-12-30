@@ -667,7 +667,7 @@
     const hidden = el('input');
     hidden.type = 'hidden'; hidden.name = p.key; hidden.value = p.default;
 
-    const btn = el('button', 'seed-cfg');
+    const btn = el('button', 'rnd rnd-lg seed-cfg');
     btn.type = 'button';
     btn.title = p.popup_title || '种子设置';
     btn.setAttribute('aria-label', btn.title);

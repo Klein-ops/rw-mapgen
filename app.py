@@ -9,6 +9,7 @@ import copy
 import hashlib
 import multiprocessing as mp
 import os
+import re
 import shutil
 import threading
 import time
@@ -68,21 +69,51 @@ LOCK = threading.Lock()
 TASKS = {}
 
 
+SEED_RAW_MAX = (1 << 32) - 1
+SEED_RAW_DIGITS = re.compile(r"[0-9]+")
+
+
+def validate_seed_input(seed_text, seed_mode, count=1):
+    """严格校验种子输入；hash 模式接受任意文本，raw 模式只接受 32 位十进制整数。
+
+    原始输入模式绝不静默回退哈希：非数字、负数或越界都明确报错，
+    批量顺延 base + count - 1 也不得超过 32 位上限。
+    """
+    if seed_mode != "raw":
+        return
+    s = str(seed_text).strip()
+    if not SEED_RAW_DIGITS.fullmatch(s):
+        raise ValueError(
+            "原始输入模式只接受 0~%d 的十进制整数，当前输入：%s（中文/字母请改选「哈希映射」）"
+            % (SEED_RAW_MAX, seed_text))
+    base = int(s)
+    if base > SEED_RAW_MAX:
+        raise ValueError(
+            "原始输入超出 32 位上限 %d：%s" % (SEED_RAW_MAX, seed_text))
+    if base + max(0, count - 1) > SEED_RAW_MAX:
+        raise ValueError(
+            "原始输入 %d 批量 %d 张会超出 32 位上限 %d，请减小种子或数量"
+            % (base, count, SEED_RAW_MAX))
+
+
 def derive_seed(text, index=0, mode="hash"):
     """把用户输入派生为 32 位数值种子。
 
     mode="hash"（默认）：BLAKE2b 取 4 字节，中文/字母/数字/符号都兼容；
     批量时把序号一起纳入哈希，保证每张地图种子互不相关。
-    mode="raw"：纯数字输入直接作为数值种子（第一张 = 输入值，批量顺延
-    +index，取模 2^32）；非数字输入无法直接当数值种子，回退哈希。
+    mode="raw"：只接受 0~2^32-1 的十进制整数，直接作为数值种子（批量顺延
+    +index）；非法输入抛 ValueError，绝不静默回退哈希。
     """
     if mode == "raw":
-        try:
-            base = int(str(text).strip())
-        except (ValueError, TypeError):
-            pass
-        else:
-            return (base + index) % (1 << 32)
+        s = str(text).strip()
+        if not SEED_RAW_DIGITS.fullmatch(s):
+            raise ValueError(
+                "原始输入模式只接受 0~%d 的十进制整数：%s" % (SEED_RAW_MAX, text))
+        base = int(s)
+        if base > SEED_RAW_MAX or base + index > SEED_RAW_MAX:
+            raise ValueError(
+                "原始输入超出 32 位上限 %d：%s" % (SEED_RAW_MAX, text))
+        return base + index
     raw = ("%s#%d" % (text, index)).encode("utf-8")
     digest = hashlib.blake2b(raw, digest_size=4).digest()
     return int.from_bytes(digest, "little")
@@ -146,6 +177,10 @@ async def generate(request: Request):
     seed_text = str(p.get("seed") or "").strip() or "2024"
     count = int(p.get("count") or 1)
     seed_mode = seed_mode_of(engine_id, p)
+    try:
+        validate_seed_input(seed_text, seed_mode, count)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
 
     task_id = uuid.uuid4().hex[:12]
     task_dir = WORK / task_id

@@ -258,8 +258,7 @@ def run_generation(task_id, engine_id, p):
                                       symmetry, land, relief, resources, biome,
                                       cluster_count, results,
                                       engine_name=engine_name, engine_id=engine_id,
-                                      seed_mode=seed_mode,
-                                      has_metadata=bool(jobs and jobs[0].get("meta")))
+                                      seed_mode=seed_mode)
             (out_dir / "manifest.txt").write_text(manifest, encoding="utf-8")
 
             zip_path = WORK / task_id / "maps.zip"
@@ -323,8 +322,7 @@ def build_map_meta(engine_id, p, seed_text, seed_mode, seed_num, w, h, index):
 
 def build_manifest(seed_text, count, size_name, w, h, players, symmetry,
                    land, relief, resources, biome, cluster_count, results,
-                   engine_name="地图生成引擎 1.0", engine_id=None, seed_mode="hash",
-                   has_metadata=False):
+                   engine_name="地图生成引擎 1.0", engine_id=None, seed_mode="hash"):
     sym_label = {"rotational": "中心对称", "mirror": "左右镜像", "none": "随机"}.get(
         symmetry, symmetry)
     biome_label = {"mixed": "混合地貌", "temperate": "温带草原",
@@ -350,10 +348,6 @@ def build_manifest(seed_text, count, size_name, w, h, players, symmetry,
            count, size_name, w, h, players, sym_label, land_disp, relief, resources),
         "环境: %s | 资源争夺点: %s" % (biome_label, cluster_label),
         "图集: 官方原版图集（已内嵌）",
-    ]
-    if has_metadata:
-        lines.append("元数据: 每张 .tmx 内嵌 rwgen_* 属性，含引擎、种子与全部生成参数，可反向还原")
-    lines += [
         "",
         "本批文件保留 %d 分钟，到期自动删除。" % max(1, TTL_SECONDS // 60),
         "",

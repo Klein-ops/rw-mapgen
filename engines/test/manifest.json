@@ -16,9 +16,9 @@
         "batch_max": 4294967295,
         "count_field": "count",
         "messages": {
-          "pattern": "原始输入模式只接受 0~{max} 的十进制整数，当前输入：{value}（中文/字母请改选「哈希映射」）",
+          "pattern": "原始输入只接受 0~{max} 整数：{value}（其他字符请改选哈希映射）",
           "range": "原始输入超出 {max} 上限：{value}",
-          "batch": "原始输入 {value} 批量 {count} 张会超出 {batch_max} 上限，请减小种子或数量"
+          "batch": "原始输入批量超出 {batch_max} 上限：{value} × {count}"
         }
       }
     }
@@ -48,17 +48,16 @@
       "group": "基础",
       "default": "hash",
       "popup_title": "种子设置",
-      "popup_note": "选择种子输入如何转成生成用的数值种子；原始输入不做哈希，只接受 0–{max} 的整数",
       "options": [
         {
           "value": "hash",
           "label": "哈希映射",
-          "desc": "任意文字（含中文）先哈希为 32 位数值（默认）"
+          "desc": "任意文字"
         },
         {
           "value": "raw",
           "label": "原始输入",
-          "desc": "仅接受 0–{max} 的十进制整数，直接作为数值种子，不做哈希回退"
+          "desc": "仅 0–{max} 整数"
         }
       ]
     },
@@ -70,8 +69,7 @@
       "group": "基础",
       "default": 1,
       "min": 1,
-      "max": 30,
-      "help": "1–30"
+      "max": 30
     },
     {
       "key": "size",
@@ -288,7 +286,6 @@
         "1.25": "偏多",
         "1.5": "丰富"
       },
-      "help": "整体偏少或偏多",
       "random": {
         "mode": "choice",
         "values": [
@@ -347,7 +344,6 @@
       "widget": "switch",
       "group": "地形",
       "default": true,
-      "help": "在地图上给资源富集点加上文字",
       "generator_arg": true,
       "panel": "cluster"
     },

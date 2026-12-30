@@ -705,9 +705,10 @@
       syncBtn();
     });
 
-    seedFields.appendChild(el('p', 'seed-cfg-note',
-      formatConstraintText(p.popup_note, then) ||
-      '决定种子输入如何转成生成用的数值种子'));
+    if (p.popup_note) {
+      seedFields.appendChild(el('p', 'seed-cfg-note',
+        formatConstraintText(p.popup_note, then)));
+    }
     seedFields.appendChild(list);
     row.insertBefore(btn, seedInput.nextSibling);
     form.appendChild(hidden);

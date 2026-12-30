@@ -257,6 +257,28 @@ button, input, select, textarea { font-family: inherit; }
 .rnd-lg { width: 40px; height: 40px; border-radius: var(--r); }
 .rnd-lg .i { width: 17px; height: 17px; }
 
+/* 种子旁的小设置按钮：比随机按钮更小，不抢种子的视觉重心 */
+.seed-cfg {
+  display: grid;
+  place-items: center;
+  width: 22px; height: 22px;
+  padding: 0;
+  flex: none;
+  align-self: center;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: #a5a094;
+  cursor: pointer;
+  transition: color .13s, border-color .13s, background .13s;
+}
+.seed-cfg:hover { color: var(--accent); border-color: var(--line2); background: var(--accent-t); }
+.seed-cfg:active { transform: translateY(1px); }
+.seed-cfg:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.seed-cfg .i { width: 13px; height: 13px; }
+.seed-cfg.is-custom { color: var(--accent); border-color: var(--line2); }
+.seed-cfg-note { margin: 0 0 10px; font-size: 12px; color: var(--ink2); }
+
 .row { display: grid; gap: 12px; min-width: 0; }
 .row-seed { grid-template-columns: minmax(0, 1fr) 78px; }
 

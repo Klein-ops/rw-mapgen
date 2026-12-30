@@ -33,6 +33,7 @@
   const sheetTitle = $('sheetTitle');
   const advancedFields = $('advancedFields');
   const clusterFields = $('clusterFields');
+  const seedFields = $('seedFields');
   const progressBar = $('progressBar');
   const progressPct = $('progressPct');
   const progressText = $('progressText');
@@ -537,6 +538,10 @@
         if (p.help) wrap.appendChild(el('span', 'help', p.help));
         return wrap;
       }
+      case 'seed_settings': {
+        // 不单独占一行：由 attachSeedSettings 挂到种子输入框旁的小设置按钮
+        return null;
+      }
       default:
         return null;
     }
@@ -568,6 +573,7 @@
     clearNode(paramsContainer);
     clearNode(advancedFields);
     clearNode(clusterFields);
+    clearNode(seedFields);
     const groups = [];
     const gindex = {};
     let hasAdvanced = false;
@@ -599,8 +605,66 @@
     groups.forEach((g) => paramsContainer.appendChild(g));
     advancedBtn.hidden = !hasAdvanced;
     paramsContainer.setAttribute('aria-busy', 'false');
+    attachSeedSettings(engine);
     bindRandomButtons();
     applyVisibility();
+  }
+
+  /* 种子处理方式：配置驱动的小设置按钮，挂在种子输入框旁，不占独立表单行。
+     默认值/选项全来自 manifest；归档版未声明该参数就不渲染也不提交。 */
+  function attachSeedSettings(engine) {
+    const p = (engine.params || []).find((x) => x.widget === 'seed_settings');
+    if (!p) return;
+    const seedInput = form.querySelector('[name="' + (p.attach_to || 'seed') + '"]');
+    if (!seedInput) return;
+    const row = seedInput.parentNode;
+
+    const hidden = el('input');
+    hidden.type = 'hidden'; hidden.name = p.key; hidden.value = p.default;
+
+    const btn = el('button', 'seed-cfg');
+    btn.type = 'button';
+    btn.title = p.popup_title || '种子设置';
+    btn.setAttribute('aria-label', btn.title);
+    btn.appendChild(icon('i-gear'));
+    const syncBtn = () => btn.classList.toggle('is-custom', hidden.value !== p.default);
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openSheet(p.popup_title || '种子设置', seedFields);
+    });
+
+    const list = el('div', 'opt-list');
+    list.setAttribute('role', 'radiogroup');
+    list.setAttribute('aria-label', p.label);
+    (p.options || []).forEach((o) => {
+      const lab = el('label', 'opt');
+      const input = el('input');
+      input.type = 'radio'; input.name = p.key + '__pn'; input.value = o.value;
+      input.checked = String(o.value) === String(p.default);
+      lab.appendChild(input);
+      const txt = el('span', 'opt-text');
+      txt.appendChild(el('b', null, o.label));
+      if (o.desc) txt.appendChild(el('em', null, o.desc));
+      lab.appendChild(txt);
+      list.appendChild(lab);
+    });
+    list.addEventListener('change', () => {
+      const picked = list.querySelector('input:checked');
+      hidden.value = picked ? picked.value : String(p.default);
+      syncBtn();
+    });
+    hidden.addEventListener('change', () => {
+      const hit = list.querySelector('input[value="' + hidden.value + '"]');
+      if (hit) hit.checked = true;
+      syncBtn();
+    });
+
+    seedFields.appendChild(el('p', 'seed-cfg-note', '决定种子输入如何转成生成用的数值种子'));
+    seedFields.appendChild(list);
+    row.insertBefore(btn, seedInput.nextSibling);
+    form.appendChild(hidden);
+    syncBtn();
   }
 
   /* ── 随机按钮 ─────────────────────────── */
@@ -663,6 +727,7 @@
     sheetTitle.textContent = title;
     advancedFields.hidden = host !== advancedFields;
     clusterFields.hidden = host !== clusterFields;
+    seedFields.hidden = host !== seedFields;
     sheetOverlay.hidden = false;
     advancedBtn.setAttribute('aria-expanded', host === advancedFields ? 'true' : 'false');
   }
@@ -922,6 +987,12 @@
         const hit = radios.find((r) => String(r.value) === String(v));
         radios.forEach((r) => { r.checked = r === hit; });
         if (toggle) toggle.dispatchEvent(new Event('change', { bubbles: true }));
+      } else if (p.widget === 'seed_settings') {
+        const inp = form.querySelector('[name="' + p.key + '"]');
+        if (inp) {
+          inp.value = String(v);
+          inp.dispatchEvent(new Event('change', { bubbles: true }));
+        }
       } else {
         setInput(p.key, String(v));
       }

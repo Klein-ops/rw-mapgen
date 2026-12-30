@@ -660,7 +660,8 @@
       syncBtn();
     });
 
-    seedFields.appendChild(el('p', 'seed-cfg-note', '决定种子输入如何转成生成用的数值种子'));
+    seedFields.appendChild(el('p', 'seed-cfg-note',
+      p.popup_note || '决定种子输入如何转成生成用的数值种子'));
     seedFields.appendChild(list);
     row.insertBefore(btn, seedInput.nextSibling);
     form.appendChild(hidden);
@@ -1109,6 +1110,25 @@
 
   /* ── 生成流程 ─────────────────────────── */
 
+  /* 原始输入模式严格校验：只接受 0~4294967295 的十进制整数，
+     非法输入当场提示，绝不静默回退哈希（后端同样会再校验一次）。 */
+  function validateSeedMode(fd) {
+    if (fd.get('seed_mode') !== 'raw') return null;
+    const raw = String(fd.get('seed') || '').trim();
+    if (!/^[0-9]+$/.test(raw)) {
+      return '原始输入模式只接受 0~4294967295 的十进制整数；中文/字母请改选「哈希映射」';
+    }
+    const base = Number(raw);
+    if (!Number.isSafeInteger(base) || base > 4294967295) {
+      return '原始输入超出 32 位上限 4294967295';
+    }
+    const count = parseInt(fd.get('count'), 10) || 1;
+    if (base + count - 1 > 4294967295) {
+      return '原始输入批量顺延会超出 32 位上限 4294967295，请减小种子或数量';
+    }
+    return null;
+  }
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     errorBox.hidden = true;
@@ -1137,6 +1157,14 @@
         fd.set(p.key, 'false');
       }
     });
+
+    const seedErr = validateSeedMode(fd);
+    if (seedErr) {
+      progressWrap.hidden = true;
+      setBusy(false);
+      showError(seedErr);
+      return;
+    }
 
     try {
       const resp = await fetch(api('/api/generate'), { method: 'POST', body: fd });

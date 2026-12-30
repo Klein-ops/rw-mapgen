@@ -362,7 +362,7 @@ legend { font-weight: bold; padding: 0 4px; }
       if (!target) continue;
       var sel = mk('select', 'seed-mode');
       sel.name = p.key;
-      sel.title = p.popup_title || '种子设置';
+      sel.title = p.popup_note || p.popup_title || '种子设置';
       var opts = p.options || [];
       for (var j = 0; j < opts.length; j++) {
         var op = mk('option', null, opts[j].label);
@@ -555,6 +555,20 @@ legend { font-weight: bold; padding: 0 4px; }
     if (e && e.preventDefault) e.preventDefault();
     var engineId = engineSel.value;
     var body = collectBody(engineId);
+    // 原始输入模式严格校验，不静默回退哈希
+    var sm = getValue(findParam(current, 'seed_mode'));
+    if (sm === 'raw') {
+      var raw = String(getValue(findParam(current, 'seed')) || '').replace(/^\s+|\s+$/g, '');
+      if (!/^[0-9]{1,10}$/.test(raw) || Number(raw) > 4294967295) {
+        setMsg('原始输入模式只接受 0~4294967295 的十进制整数；中文/字母请改选「哈希映射」', true);
+        return false;
+      }
+      var cnt = parseInt(getValue(findParam(current, 'count')), 10) || 1;
+      if (Number(raw) + cnt - 1 > 4294967295) {
+        setMsg('原始输入批量顺延会超出 32 位上限 4294967295，请减小种子或数量', true);
+        return false;
+      }
+    }
     submitBtn.disabled = true;
     resultBox.hidden = true;
     setMsg('正在提交…');

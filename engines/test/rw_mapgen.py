@@ -242,9 +242,14 @@ def flat_pick(n4, nd):
             if nd & _b:
                 return FLAT_DIAG[_b]
         return None
-    # 三面低地：官方采样量小且不一致，取缺口对面那条直边（半格土最厚）
+    # 三面低地：官方采样量小且不一致，取「本格所在一侧」的对向直边。
+    # 图块只能画两半：低地在三边时，把 B（邻格地表）画在本格的对侧，
+    # 保住本格那一侧的材质。旧写法直接拿 _open 查表，把 B 画到了本格
+    # 所在一侧，单格凸起处整块材质被翻面（雪地凸进草地变成白方块）。
     _open = (~n4) & 15
-    return FLAT_SIDE.get(_open)
+    _face = {RIDGE_N: RIDGE_S, RIDGE_E: RIDGE_W,
+             RIDGE_S: RIDGE_N, RIDGE_W: RIDGE_E}.get(_open, 0)
+    return FLAT_SIDE.get(_face)
 
 
 # ---- 官方 21 格 ridge 图集方向表（逐像素量得，六套图集分组朝向一致）----
@@ -3634,19 +3639,62 @@ def apply_biome(grid, biome, seed, symmetry="rotational"):
         # 连通域过滤只抹掉 <0.6% 的芝麻碎块；阈值从 3% 降下来，
         # 保留气候带边缘自然伸出的半岛和弯曲，不再削成规整大块。
         min_area = max(24, int(land.sum() * 0.006))
+        # 只在【陆地】上判连通：气候场也给水面算了值，若把水面算进连通域，
+        # 陆地上一格孤雪/孤沙会顺着海里同气候区连成"巨块"而逃过清理，
+        # 留在草地上就是一格白方块/沙方块（雪草交界、雪沙草交界都踩过）。
+        zland = np.where(land, z, np.uint8(255))
+        lm_lab, _lm_n = _ndi_b.label(land, structure=np.ones((3, 3), bool))
+        info = []
+        labs = {}
         for _k in (1, 2, 3):
-            lab, n = _ndi_b.label(z == _k)
-            if n <= 1:
+            lab, n = _ndi_b.label(zland == _k)
+            if n <= 0:
                 continue
+            labs[_k] = lab
             sizes = np.bincount(lab.ravel())
-            sizes[0] = 0
-            small = [i for i in range(1, n + 1) if sizes[i] < min_area]
-            if small:
-                z[np.isin(lab, small)] = 9
-        if (z == 9).any():
-            _ind = _ndi_b.distance_transform_edt(z == 9, return_distances=False,
+            _idx = np.flatnonzero(lab)
+            if _idx.size == 0:
+                continue
+            _lv = lab.ravel()[_idx]
+            _uniq, _first = np.unique(_lv, return_index=True)
+            _lm_of = np.zeros(n + 1, np.int64)
+            _lm_of[_uniq] = lm_lab.ravel()[_idx[_first]]
+            for i in range(1, n + 1):
+                if sizes[i]:
+                    info.append((_k, i, int(sizes[i]), int(_lm_of[i])))
+        # 每块陆地只保护面积最大的气候区（小岛整块一个气候时不会被误删）
+        best = {}
+        for _k, _i, _sz, _lm in info:
+            if _sz > best.get(_lm, 0):
+                best[_lm] = _sz
+        _small = np.zeros_like(land)
+        for _k, _i, _sz, _lm in info:
+            if _sz < min_area and _sz != best.get(_lm, 0):
+                _small |= labs[_k] == _i
+        if _small.any():
+            zland[_small] = 9
+            # 水面也当成待回填，最近邻只会取陆地里的非 9 区
+            _fg = (zland == 9) | (~land)
+            _ind = _ndi_b.distance_transform_edt(_fg, return_distances=False,
                                                  return_indices=True)
-            z = z[tuple(_ind)]
+            zland = zland[tuple(_ind)]
+        # 去掉 1 格宽的气候凸起：本格四邻里 >=3 个是同一邻居气候就并进去。
+        # 官方 21 格过渡表没有"三面都是别的地表"的块，硬选半边会在雪草
+        # 交界留下别扭的白方块；把凸起磨掉后所有边界都能走直边/凹角表。
+        for _ in range(2):
+            _p = np.pad(zland, 1, mode="constant", constant_values=255)
+            _c = zland
+            _nb = (_p[:-2, 1:-1], _p[1:-1, 2:],
+                   _p[2:, 1:-1], _p[1:-1, :-2])
+            _new = _c.copy()
+            for _cand in _nb:
+                _cnt = sum((_n == _cand).astype(np.uint8) for _n in _nb)
+                _sel = land & (_cand != _c) & (_cand != 255) & (_cnt >= 3)
+                _new[_sel] = _cand[_sel]
+            if np.array_equal(_new, _c):
+                break
+            zland = _new
+        z = zland
     except Exception:
         pass
 

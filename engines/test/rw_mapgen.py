@@ -148,9 +148,10 @@ VARIANT_POOLS = {
     # longgrass：0/1/2 纯草三档明度；整格大灌木/树冠铺满会成绿方块，弃用，
     # 只留极稀疏小土坑点缀。
     "grass": [(0, 965), (1, 15), (2, 15), (5, 2), (6, 2), (7, 1)],
-    # 森林：底色仍是草地，靠低密度树冠块 + 灌木装饰形成"林相"
-    "forest": [(0, 900), (1, 25), (2, 25), (15, 14), (16, 14), (17, 8),
-               (29, 9), (30, 5), (35, 5)],
+    # 森林：底色仍是草地；不铺 15~17/29/35 那类整格树丛块——它们是
+    # 带不透明底色的方形贴图，混在草地里就是一块块绿方块，真正的树
+    # 由 Items 层的可交互树表达。
+    "forest": [(0, 965), (1, 15), (2, 15), (5, 2), (6, 2), (7, 1)],
     # mountain.png：0/1/2 纯山体（整格棕色碎石，唯一可平铺的底纹）。
     # 6/7/8 是自带灰色巨石的格子、9 是土坑、13/28 是仙人掌/大石——这些
     # 都是"单格装饰"，占满整格。一旦混进平铺池，山体上就冒出一块块灰色
@@ -3292,27 +3293,23 @@ def _stage_gate_transitions(state, geom, out):
 
 
 # 装饰物密度：严格对齐官方 77 张地图（解析 Items 层实测）。
-# 官方的"装饰"主力是 misc.png 的可交互树（id9~14，unit=tree，坦克撞倒），
-# 其次是 longgrass.png 的灌木/草丛植被块；decoration.png 官方仅在 416 格用到，
-# 不是主力。地面层基本是纯色（草 id0 占 91%），装饰几乎全在 Items 层。
+# 官方的"装饰"主力是 misc.png 的可交互树（id9~14，unit=tree，坦克撞倒）；
+# 早期照搬的 longgrass 植被块是带不透明底色的整格图，盖在草地上会变成
+# 一块块方形的"乱装饰"，现在只保留可交互树。地面层也保持纯色。
 #
 # 官方 skirmish 有树的图：树密度中位 12.3 棵/千草地（25~75 分位 3.8~35.3）。
-# 全 77 图灌木 3.5 丛/千草地。官方一张图 82% 只用一种树（几乎都是 id9）。
-# 官方树/灌木只长在草地上；沙/雪/冰/山几乎不放（个别山地树 <1/千）。
+# 官方一张图 82% 只用一种树（几乎都是 id9）。
+# 官方树只长在草地上；沙/雪/冰/山几乎不放（个别山地树 <1/千）。
 DECO_TREE_PER_1K = 12.3      # 树：官方 skirmish 中位
-DECO_SHRUB_PER_1K = 3.5      # 灌木：官方全图统计
-# longgrass 植被块（草丛/灌木，单格完整，从官方 Items 层统计高频 id）
-SHRUB_TIDS = (5, 6, 7, 8, 10, 11, 12, 13, 15, 16, 17, 19, 20, 21, 22)
 # 可交互树只用 id9（官方主流，一张图一种树，风格统一不杂乱）
 TREE_TID = 9
 
 
 def place_decorations(grid, items, spawns, seed, keep_clear=5, gate_mask=None,
                       state=None):
-    """产出独立装饰层（只含装饰物的新数组），严格对齐官方：草地上放树 + 灌木。
+    """产出独立装饰层（只含装饰物的新数组）：草地上只放可交互树。
 
     - 树（misc id9，unit=tree）：密度对齐官方 skirmish 中位 12.3/千草地；
-    - 灌木（longgrass 植被块）：约 3.5/千草地；
     - 只长在草地/森林/丘陵；沙/雪/冰/山按官方保持基本不放；
     - 避开出生点、矿池与山门；用低频噪声做"成片树林 + 大片留白"，不逐点互斥。
 
@@ -3324,9 +3321,8 @@ def place_decorations(grid, items, spawns, seed, keep_clear=5, gate_mask=None,
     rs = np.random.RandomState((seed * 7919 + 13) & 0x7FFFFFFF)
     tilebase = state.tilebase if state is not None else TILESET_BASE
     misc_base = tilebase.get("misc")
-    grass_base = tilebase.get("grass")
     deco = np.zeros((h, w), dtype=np.uint32)
-    if misc_base is None or grass_base is None:
+    if misc_base is None:
         return deco
 
     # 长树的地块：草地、森林、丘陵（官方树几乎只在草地上）
@@ -3373,11 +3369,6 @@ def place_decorations(grid, items, spawns, seed, keep_clear=5, gate_mask=None,
     grass_cells = int(tree_land.sum())
     n_tree = int(round(grass_cells * DECO_TREE_PER_1K / 1000.0))
     _place(tree_land, n_tree, [misc_base + TREE_TID], seed + 1)
-
-    # 灌木：草地 + 森林，密度对齐官方。用 longgrass 植被块（多种随机）。
-    shrub_land = np.isin(grid, [TYPE["grass"], TYPE["forest"], TYPE["hill"]])
-    n_shrub = int(round(grass_cells * DECO_SHRUB_PER_1K / 1000.0))
-    _place(shrub_land, n_shrub, [grass_base + t for t in SHRUB_TIDS], seed + 2)
 
     return deco
 

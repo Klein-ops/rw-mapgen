@@ -68,17 +68,32 @@ LOCK = threading.Lock()
 TASKS = {}
 
 
-def derive_seed(text, index=0):
-    """把任意长度/字符的用户种子派生为数值种子。
+def derive_seed(text, index=0, mode="hash"):
+    """把用户输入派生为 32 位数值种子。
 
-    用 BLAKE2b（非加密哈希，速度快），取 4 字节 = 32 位无符号整数，
-    正好顶满 Python random.Random 的种子上限（0 ~ 2^32-1），熵足够大。
-    中文/字母/数字/符号都先按 UTF-8 编码，天然兼容。
+    mode="hash"（默认）：BLAKE2b 取 4 字节，中文/字母/数字/符号都兼容；
     批量时把序号一起纳入哈希，保证每张地图种子互不相关。
+    mode="raw"：纯数字输入直接作为数值种子（第一张 = 输入值，批量顺延
+    +index，取模 2^32）；非数字输入无法直接当数值种子，回退哈希。
     """
+    if mode == "raw":
+        try:
+            base = int(str(text).strip())
+        except (ValueError, TypeError):
+            pass
+        else:
+            return (base + index) % (1 << 32)
     raw = ("%s#%d" % (text, index)).encode("utf-8")
     digest = hashlib.blake2b(raw, digest_size=4).digest()
     return int.from_bytes(digest, "little")
+
+
+def seed_mode_of(engine_id, p):
+    """按引擎声明取种子模式；未声明该参数的引擎一律保持默认哈希。"""
+    params = eng.get_engine(engine_id)["manifest"].get("params", [])
+    if not any(pp.get("key") == "seed_mode" for pp in params):
+        return "hash"
+    return "raw" if p.get("seed_mode") == "raw" else "hash"
 
 
 @app.get("/")
@@ -130,6 +145,7 @@ async def generate(request: Request):
 
     seed_text = str(p.get("seed") or "").strip() or "2024"
     count = int(p.get("count") or 1)
+    seed_mode = seed_mode_of(engine_id, p)
 
     task_id = uuid.uuid4().hex[:12]
     task_dir = WORK / task_id
@@ -138,7 +154,8 @@ async def generate(request: Request):
     TASKS[task_id] = {
         "status": "queued", "progress": 0, "total": count,
         "maps": [], "error": "", "created": time.time(),
-        "seed_text": seed_text, "seed": derive_seed(seed_text), "count": count,
+        "seed_text": seed_text, "seed": derive_seed(seed_text, 0, seed_mode),
+        "seed_mode": seed_mode, "count": count,
         "engine_id": engine_id,
     }
     threading.Thread(
@@ -155,6 +172,7 @@ def run_generation(task_id, engine_id, p):
     try:
         with LOCK:
             seed_text = str(p.get("seed") or "").strip() or "2024"
+            seed_mode = seed_mode_of(engine_id, p)
             count = int(p.get("count") or 1)
             players = int(p.get("players") or 2)
             symmetry = p.get("symmetry") or "rotational"
@@ -182,7 +200,7 @@ def run_generation(task_id, engine_id, p):
             out_dir = WORK / task_id / "maps"
             jobs = []
             for i in range(count):
-                s = derive_seed(seed_text, i)      # 每张图独立派生的 32 位数值种子
+                s = derive_seed(seed_text, i, seed_mode)  # 按引擎模式派生的 32 位数值种子
                 name = "rwmap_%dx%d_s%d_%dp" % (w, h, s, players)
                 jobs.append({
                     "engine_id": engine_id,
@@ -221,7 +239,8 @@ def run_generation(task_id, engine_id, p):
             manifest = build_manifest(seed_text, count, size_name, w, h, players,
                                       symmetry, land, relief, resources, biome,
                                       cluster_count, results,
-                                      engine_name=engine_name, engine_id=engine_id)
+                                      engine_name=engine_name, engine_id=engine_id,
+                                      seed_mode=seed_mode)
             (out_dir / "manifest.txt").write_text(manifest, encoding="utf-8")
 
             zip_path = WORK / task_id / "maps.zip"
@@ -249,7 +268,7 @@ def run_generation(task_id, engine_id, p):
 
 def build_manifest(seed_text, count, size_name, w, h, players, symmetry,
                    land, relief, resources, biome, cluster_count, results,
-                   engine_name="地图生成引擎 1.0", engine_id=None):
+                   engine_name="地图生成引擎 1.0", engine_id=None, seed_mode="hash"):
     sym_label = {"rotational": "中心对称", "mirror": "左右镜像", "none": "随机"}.get(
         symmetry, symmetry)
     biome_label = {"mixed": "混合地貌", "temperate": "温带草原",
@@ -270,8 +289,9 @@ def build_manifest(seed_text, count, size_name, w, h, players, symmetry,
         "=" * 52,
         "生成时间: %s" % time.strftime("%Y-%m-%d %H:%M:%S"),
         "生成引擎: %s" % engine_name,
-        "参数: 输入种子=%s, 数量=%d, 尺寸=%s(%dx%d), 玩家=%d, 对称=%s, 陆地=%s, 起伏=%.2f, 资源密度=%.2f"
-        % (seed_text, count, size_name, w, h, players, sym_label, land_disp, relief, resources),
+        "参数: 输入种子=%s%s, 数量=%d, 尺寸=%s(%dx%d), 玩家=%d, 对称=%s, 陆地=%s, 起伏=%.2f, 资源密度=%.2f"
+        % (seed_text, ", 种子模式=原始输入" if seed_mode == "raw" else "",
+           count, size_name, w, h, players, sym_label, land_disp, relief, resources),
         "环境: %s | 资源争夺点: %s" % (biome_label, cluster_label),
         "图集: 官方原版图集（已内嵌）",
         "",

@@ -21,6 +21,28 @@
       }
     },
     {
+      "key": "seed_mode",
+      "label": "种子处理方式",
+      "type": "str",
+      "widget": "seed_settings",
+      "attach_to": "seed",
+      "group": "基础",
+      "default": "hash",
+      "popup_title": "种子设置",
+      "options": [
+        {
+          "value": "hash",
+          "label": "哈希映射",
+          "desc": "任意输入先映射为 32 位数值（默认）"
+        },
+        {
+          "value": "raw",
+          "label": "原始输入",
+          "desc": "数字直接作为数值种子，非数字回退哈希"
+        }
+      ]
+    },
+    {
       "key": "count",
       "label": "数量",
       "type": "int",

@@ -1,5 +1,6 @@
 {
   "types": [
-    { "id": "general", "name": "通用引擎", "order": 1, "test_dir": "test" }
+    { "id": "general", "name": "通用引擎", "order": 1, "test_dir": "test" },
+    { "id": "melee", "name": "混战模式", "order": 2, "test_dir": "test_melee" }
   ]
 }

@@ -19,14 +19,15 @@ engines/
 ├── v1.1/                       通用引擎 1.1
 ├── v2.0/                       通用引擎 2.0
 ├── v3.0/                       通用引擎 3.0（默认）
-└── test/                       测试版引擎
+├── test/                       通用引擎测试版
+└── test_melee/                 混战模式测试版
     ├── manifest.json           参数与元信息声明
     ├── engine.py               适配器：generate(job)、resolve_size()
     ├── rw_mapgen.py            地图生成核心
     └── assets/                 官方图集贴图（base/、terrain/）
 ```
 
-每个 `engines/<id>/` 目录自包含：新增引擎只需增加目录并在 manifest 声明 `type` 与 `version`；类型在 `engine_types.json` 声明，默认引擎在 `default_engine.json` 声明。引擎完整名字由「类型名 + 版本号」组成。
+每个 `engines/<id>/` 目录自包含：新增引擎只需增加目录并在 manifest 声明 `type` 与 `version`；类型在 `engine_types.json` 声明，默认引擎在 `default_engine.json` 声明。引擎完整名字由「类型名 + 版本号」组成。混战模式（`melee`）默认随机地形，出生点不分队、全局等距分散。
 
 ## 接入
 

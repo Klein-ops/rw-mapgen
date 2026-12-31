@@ -473,3 +473,48 @@ def start_cleaner():
         if d.is_dir() and d.name not in TASKS:
             shutil.rmtree(d, ignore_errors=True)
     threading.Thread(target=_cleaner_loop, daemon=True).start()
+
+
+def _run_server():
+    """直接运行入口：沙箱平台按 `python app.py` 拉起服务，需前台常驻。"""
+    host = os.environ.get("HOST", "0.0.0.0")
+    try:
+        port = int(os.environ.get("PORT", "3000"))
+    except ValueError:
+        port = 3000
+    # 端口已有服务（手动启动或平台自启动的另一个实例）：直接退出，
+    # 避免两个实例互相覆盖 pidfile。
+    import socket
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        in_use = s.connect_ex(("127.0.0.1", port)) == 0
+    if in_use:
+        print("端口 %d 已有服务在运行，跳过启动" % port, flush=True)
+        return
+
+    pidfile = WORK / "server.pid"
+    try:
+        other = int(pidfile.read_text(encoding="utf-8").strip())
+        # 只认「确实是本项目的 app.py 进程」的旧 pidfile，防止重启后 PID 被复用
+        with open("/proc/%d/cmdline" % other, "rb") as f:
+            same_app = b"app.py" in f.read()
+        if other != os.getpid() and same_app:
+            pidfile = None  # 不覆盖仍存活的其它实例的 pidfile
+    except (OSError, ValueError):
+        pass
+    if pidfile is not None:
+        pidfile.write_text(str(os.getpid()), encoding="utf-8")
+    try:
+        import uvicorn
+        uvicorn.run(app, host=host, port=port)
+    finally:
+        try:
+            if (pidfile is not None and pidfile.exists()
+                    and pidfile.read_text(encoding="utf-8").strip() == str(os.getpid())):
+                pidfile.unlink()
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    _run_server()

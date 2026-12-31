@@ -46,8 +46,11 @@
 
 ```bash
 pip install -r requirements.txt
-uvicorn app:app --host 0.0.0.0 --port 3000
+python3 app.py            # 也可 uvicorn app:app --host 0.0.0.0 --port 3000
 ```
+
+沙箱环境用 `./serve.sh {start|stop|restart|status}` 管理进程（后台常驻 + pidfile）；
+平台自启动命令为 `python3 app.py`（监听 `0.0.0.0:3000`，可用 `HOST` / `PORT` 环境变量覆盖）。
 
 打开 `http://localhost:3000` 访问主站。
 

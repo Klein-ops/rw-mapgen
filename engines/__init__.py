@@ -10,7 +10,7 @@
 设计目标：
   - 归档版（channel=stable）的**生成结果**永不变 —— 代码物理隔离在自己目录里，
     校验/配置层可以重构，但必须逐字节复现旧引擎输出（tools/engines_baseline.py 护栏）。
-  - 测试版（channel=testing）唯一，所有新功能只落在它上面。
+  - 每个引擎类型可有自己的测试版（channel=testing + 对应 type），新功能先落对应类型的测试版。
   - 发布新版本 = 复制测试版目录成新目录、改 manifest 元信息，绝不改旧版。
   - 新增引擎无需改本文件：自动扫描 engines/ 下所有含 manifest.json 的子目录。
   - manifest 结构由 manifest.schema.json（jsonschema）校验，参数归一化与跨字段
@@ -53,8 +53,18 @@ def engine_types():
 
 
 def list_engine_types():
-    """给前端的引擎类型列表（id + 显示名）。"""
-    return [{"id": t["id"], "name": t["name"]} for t in engine_types()]
+    """给前端的引擎类型列表（id + 显示名 + 测试版目录）。"""
+    return [{"id": t["id"], "name": t["name"], "test_dir": t.get("test_dir", "")}
+            for t in engine_types()]
+
+
+def test_engine_of(type_id):
+    """取某类型的测试版引擎描述；按 manifest 的 type + channel 判定，不按目录名硬编码。"""
+    for info in _load_registry().values():
+        m = info["manifest"]
+        if m["channel"] == "testing" and m.get("type") == type_id:
+            return info
+    return None
 
 
 def _load_registry():

@@ -61,6 +61,9 @@ def validate_engine_types(config):
     ids = [t["id"] for t in config["types"]]
     if len(ids) != len(set(ids)):
         raise ValueError("engine_types 类型 id 重复: %s" % ids)
+    dirs = [t["test_dir"] for t in config["types"] if t.get("test_dir")]
+    if len(dirs) != len(set(dirs)):
+        raise ValueError("engine_types 测试版目录重复: %s" % dirs)
     return config
 
 

@@ -20,14 +20,14 @@ engines/
 ├── v2.0/                       通用引擎 2.0
 ├── v3.0/                       通用引擎 3.0（默认）
 ├── test/                       通用引擎测试版（职责模块结构）
-└── test_melee/                 混战模式测试版（仅 spawns.py 不同）
+└── test_melee/                 混战模式测试版
     ├── manifest.json           参数与元信息声明
     ├── engine.py               适配器：generate(job)、resolve_size()
     ├── __init__.py             包入口
     ├── rw_mapgen.py            公共接口导出
     ├── tiles.py                图集、瓦片纹理与过渡贴图
     ├── terrain.py              噪声、地形生成与整形、山门、换肤
-    ├── spawns.py               出生点策略（各引擎类型唯一差异处）
+    ├── spawns.py               出生点策略
     ├── items.py                资源、装饰与指挥中心
     ├── tmx_io.py               .tmx 写入、预览图与校验
     ├── pipeline.py             阶段管道编排 generate_one()
@@ -36,7 +36,7 @@ engines/
 
 每个 `engines/<id>/` 目录自包含：新增引擎只需增加目录并在 manifest 声明 `type` 与 `version`；类型在 `engine_types.json` 声明，默认引擎在 `default_engine.json` 声明。引擎完整名字由「类型名 + 版本号」组成。混战模式（`melee`）默认随机地形，出生点不分队、全局等距分散。
 
-测试版核心按职责拆分：跨引擎类型同步修复时，只需把对应职责模块（如 `tiles.py`）复制到目标引擎目录，不碰 `spawns.py`，无需适配；归档版保留单文件快照以保证历史产出不变。
+测试版核心按职责拆分：每个引擎类型目录自包含完整的职责模块副本，**任意模块都可能产生类型特有差异**，没有固定可变或不可变的文件。跨类型同步修复时，只需复制实际改动的那个模块文件（如修过渡贴图复制 `tiles.py`），无需适配；归档版保留单文件快照以保证历史产出不变。
 
 ## 接入
 

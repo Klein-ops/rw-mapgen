@@ -33,14 +33,7 @@
     "hist_import": "导入参数",
     "hist_imported": "已导入参数",
     "hist_clear": "清空历史",
-    "low_title": "铁锈战争地图生成器",
-    "low_badge": "（低兼容模式）",
     "loading": "正在加载…",
-    "ready": "就绪",
-    "result_title": "生成结果",
-    "zip_download": "打包下载 .zip",
-    "low_engine_group": "引擎",
-    "low_engine_label": "版本",
     "testing_note": "测试版，可能不稳定"
   },
   "history": {

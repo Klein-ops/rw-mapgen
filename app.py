@@ -119,12 +119,6 @@ def index():
     return FileResponse(str(BASE / "static" / "index.html"), headers={"Cache-Control": "no-cache"})
 
 
-@app.get("/low")
-def low_index():
-    """低兼容模式：纯 ES5 + 原生表单控件，面向安卓 4.4 等老内核。"""
-    return FileResponse(str(BASE / "static" / "low.html"), headers={"Cache-Control": "no-cache"})
-
-
 @app.get("/api/engines")
 def api_engines():
     """给网页端列出可用引擎、参数声明及站点界面配置，表单按此动态渲染。"""

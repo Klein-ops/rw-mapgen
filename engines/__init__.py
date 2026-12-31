@@ -4,7 +4,7 @@
 一个「引擎」= 一个自包含目录：
     engines/<目录名>/
         manifest.json   参数声明 + 元信息（网页据此渲染表单、后端据此校验）
-        rw_mapgen.py    该版本的完整生成代码快照（含 assets/ 图集）
+        rw_mapgen.py    生成核心入口（测试版为职责模块包，归档版为单文件快照）
         engine.py       适配器：把归一化参数交给本引擎的 rw_mapgen 生成地图
 
 设计目标：
@@ -239,14 +239,27 @@ def load_adapter(engine_id):
     d = info["dir"]
     tag = _safe_modname(engine_id)
 
-    # 1) 独立加载本引擎的 rw_mapgen.py
+    # 1) 独立加载本引擎的生成核心
+    #    包式（有 __init__.py）：核心按职责拆成多个模块，仅各引擎自己的包命名空间；
+    #    单文件（旧归档版）：保持原加载方式，逐字节不变。
     mg_name = "_rwmapgen_%s" % tag
-    mg_spec = importlib.util.spec_from_file_location(mg_name, d / "rw_mapgen.py")
-    if mg_spec is None or mg_spec.loader is None:
-        raise ImportError("无法加载生成模块: %s" % (d / "rw_mapgen.py"))
-    mg_module = importlib.util.module_from_spec(mg_spec)
-    sys.modules[mg_name] = mg_module
-    mg_spec.loader.exec_module(mg_module)
+    init_py = d / "__init__.py"
+    if init_py.exists():
+        pkg_spec = importlib.util.spec_from_file_location(
+            mg_name, init_py, submodule_search_locations=[str(d)])
+        if pkg_spec is None or pkg_spec.loader is None:
+            raise ImportError("无法加载生成核心包: %s" % d)
+        pkg = importlib.util.module_from_spec(pkg_spec)
+        sys.modules[mg_name] = pkg
+        pkg_spec.loader.exec_module(pkg)
+        mg_module = getattr(pkg, "rw_mapgen")
+    else:
+        mg_spec = importlib.util.spec_from_file_location(mg_name, d / "rw_mapgen.py")
+        if mg_spec is None or mg_spec.loader is None:
+            raise ImportError("无法加载生成模块: %s" % (d / "rw_mapgen.py"))
+        mg_module = importlib.util.module_from_spec(mg_spec)
+        sys.modules[mg_name] = mg_module
+        mg_spec.loader.exec_module(mg_module)
 
     # 2) 加载适配器 engine.py，并注入专属 rw_mapgen
     ad_name = "_rwengine_%s" % tag

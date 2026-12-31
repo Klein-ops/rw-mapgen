@@ -29,9 +29,14 @@ rw_mapgen_before.py
 .env
 *.local
 
-# 本地运维、准则与备份，不进源代码仓库
+# 公开仓库只保留核心引擎与贴图；Web 服务、前端、运维脚本不纳入 git
 AGENTS.md
 serve.sh
 tools/
 /rw_mapgen.py
 /assets/
+/app.py
+/gen_worker.py
+/site_config.json
+/requirements.txt
+/static/

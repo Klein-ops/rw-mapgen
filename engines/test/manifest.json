@@ -7,7 +7,10 @@
   "metadata": true,
   "constraints": [
     {
-      "when": { "key": "seed_mode", "equals": "raw" },
+      "when": {
+        "key": "seed_mode",
+        "equals": "raw"
+      },
       "then": {
         "field": "seed",
         "pattern": "^[0-9]+$",
@@ -304,7 +307,11 @@
       "widget": "batchrand",
       "group": "地形",
       "default": "",
-      "targets": ["land", "relief", "resources"]
+      "targets": [
+        "land",
+        "relief",
+        "resources"
+      ]
     },
     {
       "key": "cluster",

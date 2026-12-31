@@ -1,6 +1,8 @@
 {
   "id": "v2.0",
-  "name": "通用引擎2.0",
+  "type": "general",
+  "version": "2.0",
+  "name": "通用引擎 2.0",
   "short": "v2.0",
   "channel": "stable",
   "description": "",

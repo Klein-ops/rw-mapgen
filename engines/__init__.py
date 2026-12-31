@@ -25,6 +25,7 @@ from . import validation
 
 ENGINES_DIR = Path(__file__).resolve().parent
 DEFAULT_CONFIG = ENGINES_DIR / "default_engine.json"
+TYPES_CONFIG = ENGINES_DIR / "engine_types.json"
 SITE_CONFIG = ENGINES_DIR.parent / "site_config.json"
 
 # engine_id -> 引擎描述（懒加载，第一次用到时才读 manifest / 加载适配器）
@@ -41,11 +42,27 @@ def _read_manifest(path):
     return m
 
 
+def engine_types():
+    """读取引擎类型配置（engine_types.json），按 order 排序返回。"""
+    with open(TYPES_CONFIG, encoding="utf-8") as f:
+        cfg = json.load(f)
+    validation.validate_engine_types(cfg)
+    types = list(cfg["types"])
+    types.sort(key=lambda t: (t.get("order", 999), t["id"]))
+    return types
+
+
+def list_engine_types():
+    """给前端的引擎类型列表（id + 显示名）。"""
+    return [{"id": t["id"], "name": t["name"]} for t in engine_types()]
+
+
 def _load_registry():
     """扫描 engines/ 目录，构建 {id: info}。目录名即模块包名。"""
     global _REGISTRY
     if _REGISTRY is not None:
         return _REGISTRY
+    types = {t["id"]: t for t in engine_types()}
     reg = {}
     for d in sorted(ENGINES_DIR.iterdir()):
         mf = d / "manifest.json"
@@ -55,10 +72,18 @@ def _load_registry():
         eid = manifest["id"]
         if eid in reg:
             raise ValueError("引擎 id 重复: %s" % eid)
+        tid = manifest.get("type")
+        if tid not in types:
+            raise ValueError("引擎 %s 的 type 未在 engine_types.json 声明: %r" % (eid, tid))
+        type_name = types[tid]["name"]
+        version = manifest["version"]
         reg[eid] = {
             "id": eid,
             "dir": d,
             "manifest": manifest,
+            "type_name": type_name,
+            # 界面展示的完整名字：引擎类型名 + 版本号
+            "display_name": "%s %s" % (type_name, version),
             "_adapter": None,
         }
     _REGISTRY = reg
@@ -66,22 +91,27 @@ def _load_registry():
 
 
 def list_engines():
-    """返回给前端的引擎列表（按 stable 在前、testing 在后排序）。"""
+    """返回给前端的引擎列表（按类型、类型内 stable 在前 testing 在后排序）。"""
     reg = _load_registry()
+    type_order = {t["id"]: t.get("order", 999) for t in engine_types()}
     order = {"stable": 0, "testing": 1}
     items = []
     for info in reg.values():
         m = info["manifest"]
         items.append({
             "id": m["id"],
-            "name": m["name"],
+            "name": info["display_name"],
+            "type": m["type"],
+            "type_name": info["type_name"],
+            "version": m["version"],
             "short": m.get("short", m["id"]),
             "channel": m["channel"],
             "description": m.get("description", ""),
             "params": m["params"],
             "constraints": m.get("constraints", []),
         })
-    items.sort(key=lambda e: (order.get(e["channel"], 9), e["id"]))
+    items.sort(key=lambda e: (type_order.get(e["type"], 999),
+                              order.get(e["channel"], 9), e["id"]))
     return items
 
 

@@ -1,5 +1,7 @@
 {
   "id": "v3.0",
+  "type": "general",
+  "version": "3.0",
   "name": "通用引擎 3.0",
   "short": "v3.0",
   "channel": "stable",

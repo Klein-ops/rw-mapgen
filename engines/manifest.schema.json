@@ -4,9 +4,11 @@
   "title": "地图生成引擎 manifest",
   "type": "object",
   "additionalProperties": false,
-  "required": ["id", "name", "channel", "params"],
+  "required": ["id", "type", "version", "channel", "params"],
   "properties": {
     "id": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_.-]+$" },
+    "type": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9_.-]+$" },
+    "version": { "type": "string", "minLength": 1 },
     "name": { "type": "string", "minLength": 1 },
     "short": { "type": "string" },
     "channel": { "type": "string", "enum": ["stable", "testing"] },

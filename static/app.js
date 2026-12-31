@@ -25,6 +25,7 @@
   const errorBox = $('errorBox');
   const mapGrid = $('mapGrid');
   const engineSelect = $('engineSelect');
+  const engineTypeSelect = $('engineTypeSelect');
   const engineCombo = $('engineCombo');
   const engineDesc = $('engineDesc');
   const paramsContainer = $('paramsContainer');
@@ -47,6 +48,7 @@
   const histLimitField = $('histLimitField');
 
   let engines = [];
+  let engineTypes = [];
   let engineMap = {};
   let currentEngine = null;
   let ttlTimer = null;
@@ -184,7 +186,7 @@
   }
 
   function makeCombo(native) {
-    const options = Array.from(native.options).map((o) => ({ value: o.value, label: o.textContent }));
+    let options = [];
     const root = el('div', 'combo');
     const trigger = el('button', 'combo-trigger');
     trigger.type = 'button';
@@ -197,6 +199,9 @@
     menu.setAttribute('role', 'listbox');
     menu.hidden = true;
 
+    function readOptions() {
+      return Array.from(native.options).map((o) => ({ value: o.value, label: o.textContent }));
+    }
     function labelOf(v) {
       const hit = options.find((o) => o.value === String(v));
       return hit ? hit.label : '';
@@ -235,17 +240,24 @@
     /* 供外部/父级切换时统一收起 */
     root._closeCombo = close;
 
-    options.forEach((o) => {
-      const item = el('div', 'combo-opt', o.label);
-      item.setAttribute('role', 'option');
-      item.dataset.value = o.value;
-      item.tabIndex = 0;
-      item.addEventListener('click', () => choose(o.value));
-      item.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(o.value); }
+    function rebuild() {
+      options = readOptions();
+      clearNode(menu);
+      options.forEach((o) => {
+        const item = el('div', 'combo-opt', o.label);
+        item.setAttribute('role', 'option');
+        item.dataset.value = o.value;
+        item.tabIndex = 0;
+        item.addEventListener('click', () => choose(o.value));
+        item.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(o.value); }
+        });
+        menu.appendChild(item);
       });
-      menu.appendChild(item);
-    });
+      paint();
+    }
+    /* 原生 select 的选项变化后，由外部调用刷新下拉项与显示 */
+    native._comboRebuild = rebuild;
 
     trigger.addEventListener('click', () => {
       if (menu.hidden) open(); else close();
@@ -285,7 +297,7 @@
     root.appendChild(trigger);
     root.appendChild(native);
     root.appendChild(menu);
-    paint();
+    rebuild();
     return root;
   }
 
@@ -800,7 +812,7 @@
     }
   });
 
-  /* ── 引擎切换 ─────────────────────────── */
+  /* ── 引擎选择：类型 + 版本联动 ───────────── */
 
   function selectEngine(id) {
     currentEngine = engineMap[id] || engines[0];
@@ -810,6 +822,41 @@
     engineDesc.classList.toggle('is-testing', currentEngine.channel === 'testing');
     renderForm(currentEngine);
     applyVisibility();
+  }
+
+  function enginesOfType(typeId) {
+    return engines.filter((e) => e.type === typeId);
+  }
+
+  /* 版本下拉只列当前类型下的版本号；选项变化后刷新自定义下拉 */
+  function fillVersionOptions(typeId, pickId) {
+    const list = enginesOfType(typeId);
+    clearNode(engineSelect);
+    list.forEach((e) => {
+      const opt = el('option', null, e.version);
+      opt.value = e.id;
+      engineSelect.appendChild(opt);
+    });
+    const hit = list.find((e) => e.id === pickId);
+    engineSelect.value = hit ? hit.id : (list[0] ? list[0].id : '');
+    if (engineSelect._comboRebuild) engineSelect._comboRebuild();
+  }
+
+  /* 按引擎 id 同步类型 / 版本两个下拉并切到该引擎（历史导入等场景） */
+  function activateEngine(id) {
+    const e = engineMap[id];
+    if (!e) return false;
+    if (engineTypeSelect.value !== e.type) {
+      engineTypeSelect.value = e.type;
+      if (engineTypeSelect._comboRebuild) engineTypeSelect._comboRebuild();
+      fillVersionOptions(e.type, id);
+      selectEngine(id);
+    } else if (engineSelect.value !== id) {
+      engineSelect.value = id;
+      if (engineSelect._comboRebuild) engineSelect._comboRebuild();
+      engineSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    return true;
   }
 
   form.addEventListener('input', applyVisibility);
@@ -826,19 +873,37 @@
       applySiteText(siteConfig, data.ttl_minutes);
       initHistory();
       engines = data.engines || [];
+      engineTypes = data.engine_types || [];
       engineMap = {};
       engines.forEach((e) => { engineMap[e.id] = e; });
-      clearNode(engineSelect);
-      engines.forEach((e) => {
-        const opt = el('option', null, e.name);
-        opt.value = e.id;
-        engineSelect.appendChild(opt);
+
+      clearNode(engineTypeSelect);
+      engineTypes.forEach((t) => {
+        const opt = el('option', null, t.name);
+        opt.value = t.id;
+        engineTypeSelect.appendChild(opt);
       });
-      const def = data.default && engineMap[data.default] ? data.default : (engines[0] && engines[0].id);
-      if (def) engineSelect.value = def;
+      makeCombo(engineTypeSelect);
+      engineTypeSelect.addEventListener('change', () => {
+        const typeId = engineTypeSelect.value;
+        const list = enginesOfType(typeId);
+        const defId = data.default && engineMap[data.default]
+          && engineMap[data.default].type === typeId ? data.default : null;
+        const pick = defId || (list[0] && list[0].id);
+        fillVersionOptions(typeId, pick);
+        if (pick) selectEngine(pick);
+      });
+
       makeCombo(engineSelect);
       engineSelect.addEventListener('change', () => selectEngine(engineSelect.value));
-      if (def) selectEngine(def);
+
+      const def = data.default && engineMap[data.default] ? data.default : (engines[0] && engines[0].id);
+      if (def) {
+        engineTypeSelect.value = engineMap[def].type;
+        if (engineTypeSelect._comboRebuild) engineTypeSelect._comboRebuild();
+        fillVersionOptions(engineMap[def].type, def);
+        selectEngine(def);
+      }
     } catch (err) {
       applySiteText({});
       initHistory();
@@ -1011,10 +1076,7 @@
     const eng = engineMap[rec.engine];
     if (!eng) return;
     closeHistory();
-    if (engineSelect.value !== rec.engine) {
-      engineSelect.value = rec.engine;
-      engineSelect.dispatchEvent(new Event('change', { bubbles: true }));
-    }
+    activateEngine(rec.engine);
     const params = rec.params || {};
     (eng.params || []).forEach((p) => {
       const v = params[p.key];

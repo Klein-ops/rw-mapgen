@@ -38,6 +38,10 @@ SCHEMA_PATH = Path(__file__).resolve().parent / "manifest.schema.json"
 _SCHEMA = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 _MANIFEST_VALIDATOR = Draft202012Validator(_SCHEMA)
 
+TYPES_SCHEMA_PATH = Path(__file__).resolve().parent / "engine_types.schema.json"
+_TYPES_SCHEMA = json.loads(TYPES_SCHEMA_PATH.read_text(encoding="utf-8"))
+_TYPES_VALIDATOR = Draft202012Validator(_TYPES_SCHEMA)
+
 
 def validate_manifest_structure(manifest):
     """用 jsonschema 校验 manifest 结构；失败抛 ValueError（含定位路径）。"""
@@ -46,6 +50,18 @@ def validate_manifest_structure(manifest):
         loc = ".".join(str(x) for x in err.absolute_path) or "<root>"
         raise ValueError("manifest 结构非法 @ %s: %s" % (loc, err.message))
     return manifest
+
+
+def validate_engine_types(config):
+    """用 jsonschema 校验引擎类型配置；id 不得重复。"""
+    err = next(_TYPES_VALIDATOR.iter_errors(config), None)
+    if err is not None:
+        loc = ".".join(str(x) for x in err.absolute_path) or "<root>"
+        raise ValueError("engine_types 结构非法 @ %s: %s" % (loc, err.message))
+    ids = [t["id"] for t in config["types"]]
+    if len(ids) != len(set(ids)):
+        raise ValueError("engine_types 类型 id 重复: %s" % ids)
+    return config
 
 
 def _coerce(raw, typ, default):

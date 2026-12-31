@@ -1,6 +1,7 @@
 {
   "id": "test",
-  "name": "测试版",
+  "type": "general",
+  "version": "测试版",
   "short": "测试",
   "channel": "testing",
   "description": "",
@@ -365,5 +366,6 @@
       "generator_arg": true,
       "panel": "advanced"
     }
-  ]
+  ],
+  "name": "测试版"
 }

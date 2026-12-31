@@ -1,0 +1,5 @@
+{
+  "types": [
+    { "id": "general", "name": "通用引擎", "order": 1 }
+  ]
+}

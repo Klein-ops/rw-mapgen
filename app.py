@@ -132,6 +132,7 @@ def api_engines():
         by_engine[e["id"]] = cfg
     return {
         "engines": items,
+        "engine_types": eng.list_engine_types(),
         "default": eng.default_engine_id(),
         "site": eng.site_config(),
         "site_by_engine": by_engine,
@@ -256,7 +257,7 @@ def run_generation(task_id, engine_id, p):
             for i, r in enumerate(results):
                 r["index"] = i + 1
 
-            engine_name = eng.get_engine(engine_id)["manifest"]["name"]
+            engine_name = eng.get_engine(engine_id)["display_name"]
             manifest = build_manifest(seed_text, count, size_name, w, h, players,
                                       symmetry, land, relief, resources, biome,
                                       cluster_count, results,

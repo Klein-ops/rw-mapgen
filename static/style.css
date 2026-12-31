@@ -289,6 +289,18 @@ button, input, select, textarea { font-family: inherit; }
   color: var(--muted);
 }
 
+/* 引擎选择：类型与版本并排 */
+.engine-row { display: flex; gap: 10px; }
+.engine-col { flex: 1; min-width: 0; }
+.engine-col > .lbl {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink2);
+  margin-bottom: 6px;
+  letter-spacing: .01em;
+}
+
 /* 引擎说明：测试版用暖色提示，与归档版区分 */
 #engineDesc.is-testing { color: var(--accent); font-weight: 600; }
 

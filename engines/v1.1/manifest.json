@@ -1,6 +1,8 @@
 {
   "id": "v1.1",
-  "name": "地图生成引擎 1.1",
+  "type": "general",
+  "version": "1.1",
+  "name": "通用引擎 1.1",
   "short": "1.1",
   "channel": "stable",
   "description": "新增字母数字种子、陆地百分比（最高90%）、山内出生点、山门过渡贴图。",

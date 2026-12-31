@@ -130,24 +130,47 @@ def get_engine(engine_id):
     return _load_registry().get(engine_id)
 
 
-def default_engine_id():
-    """默认引擎由 default_engine.json 决定；配置缺失/失效时回退到第一个 stable。
+def default_engine_selection():
+    """返回默认引擎的 (type, version, id)，全部由 default_engine.json 决定。
 
-    改默认引擎只需编辑 default_engine.json（无需改代码）。
+    配置支持 default_type + default_version（按类型与版本选择），兼容旧的
+    default_engine（按 id 选择）；配置缺失/失效时回退到该类型或全局第一个 stable。
     """
     items = list_engines()
-    ids = {e["id"] for e in items}
     try:
         with open(DEFAULT_CONFIG, encoding="utf-8") as f:
-            configured = str(json.load(f).get("default_engine", "")).strip()
+            cfg = json.load(f)
+        validation.validate_default_engine(cfg)
     except (OSError, ValueError, TypeError):
-        configured = ""
-    if configured in ids:
-        return configured
+        cfg = {}
+    dtype = str(cfg.get("default_type", "")).strip()
+    dver = str(cfg.get("default_version", "")).strip()
+    did = str(cfg.get("default_engine", "")).strip()
+
+    if dtype and dver:
+        hits = [e for e in items if e["type"] == dtype and e["version"] == dver]
+        hits.sort(key=lambda e: 0 if e["channel"] == "stable" else 1)
+        if hits:
+            e = hits[0]
+            return e["type"], e["version"], e["id"]
+
+    if did:
+        for e in items:
+            if e["id"] == did:
+                return e["type"], e["version"], e["id"]
+
     for e in items:
-        if e["channel"] == "stable":
-            return e["id"]
-    return items[0]["id"] if items else None
+        if (not dtype or e["type"] == dtype) and e["channel"] == "stable":
+            return e["type"], e["version"], e["id"]
+    if items:
+        e = items[0]
+        return e["type"], e["version"], e["id"]
+    return None, None, None
+
+
+def default_engine_id():
+    """默认引擎 id；改默认类型/版本只需编辑 default_engine.json（无需改代码）。"""
+    return default_engine_selection()[2]
 
 
 def site_config():

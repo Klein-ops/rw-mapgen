@@ -42,6 +42,10 @@ TYPES_SCHEMA_PATH = Path(__file__).resolve().parent / "engine_types.schema.json"
 _TYPES_SCHEMA = json.loads(TYPES_SCHEMA_PATH.read_text(encoding="utf-8"))
 _TYPES_VALIDATOR = Draft202012Validator(_TYPES_SCHEMA)
 
+DEFAULT_SCHEMA_PATH = Path(__file__).resolve().parent / "default_engine.schema.json"
+_DEFAULT_SCHEMA = json.loads(DEFAULT_SCHEMA_PATH.read_text(encoding="utf-8"))
+_DEFAULT_VALIDATOR = Draft202012Validator(_DEFAULT_SCHEMA)
+
 
 def validate_manifest_structure(manifest):
     """用 jsonschema 校验 manifest 结构；失败抛 ValueError（含定位路径）。"""
@@ -64,6 +68,15 @@ def validate_engine_types(config):
     dirs = [t["test_dir"] for t in config["types"] if t.get("test_dir")]
     if len(dirs) != len(set(dirs)):
         raise ValueError("engine_types 测试版目录重复: %s" % dirs)
+    return config
+
+
+def validate_default_engine(config):
+    """用 jsonschema 校验默认引擎配置（default_type + default_version 或旧 default_engine）。"""
+    err = next(_DEFAULT_VALIDATOR.iter_errors(config), None)
+    if err is not None:
+        loc = ".".join(str(x) for x in err.absolute_path) or "<root>"
+        raise ValueError("default_engine 结构非法 @ %s: %s" % (loc, err.message))
     return config
 
 

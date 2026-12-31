@@ -134,6 +134,8 @@ def api_engines():
         "engines": items,
         "engine_types": eng.list_engine_types(),
         "default": eng.default_engine_id(),
+        "default_type": eng.default_engine_selection()[0],
+        "default_version": eng.default_engine_selection()[1],
         "site": eng.site_config(),
         "site_by_engine": by_engine,
         "ttl_minutes": max(1, TTL_SECONDS // 60),

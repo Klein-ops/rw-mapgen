@@ -19,8 +19,10 @@
 ├── requirements.txt          Python 依赖
 ├── engines/
 │   ├── __init__.py           引擎自动发现、manifest 加载、参数归一化、配置合并
-│   ├── default_engine.json   默认引擎 id
-│   ├── engine_types.json     引擎类型配置（类型 id、名称、排序）
+│   ├── default_engine.json   默认引擎配置（default_type + default_version，兼容 default_engine）
+│   ├── default_engine.schema.json  默认引擎配置 schema
+│   ├── engine_types.json     引擎类型配置（类型 id、名称、排序、测试版目录）
+│   ├── engine_types.schema.json    引擎类型配置 schema
 │   ├── v1_0/                 归档引擎 1.0（通用引擎 1.0）
 │   ├── v1.1/                 归档引擎 1.1（通用引擎 1.1）
 │   ├── v2.0/                 归档引擎 2.0（通用引擎 2.0）
@@ -38,7 +40,7 @@
 
 每个 `engines/<id>/` 目录自包含：更换或新增引擎只需增删该目录，主程序会自动扫描 `engines/*/manifest.json` 并加载对应适配器，无需改动后端路由或前端页面。
 
-引擎按「类型 + 版本」组织：类型定义在 `engines/engine_types.json`（含 `test_dir`，即该类型的测试版目录），每个引擎在 manifest 里声明所属 `type` 与 `version`，完整名字为「类型名 + 版本号」（如「通用引擎 3.0」）。每个类型可有一个自己的测试版（`channel=testing`，版本号显示「测试版」）。页面上的「引擎类型」与「版本」下拉框、以及发布脚本 `tools/publish_engine.py --type <类型id>` 均由这两份配置驱动，新增类型或引擎无需改前后端代码。
+引擎按「类型 + 版本」组织：类型定义在 `engines/engine_types.json`（含 `test_dir`，即该类型的测试版目录），每个引擎在 manifest 里声明所属 `type` 与 `version`，完整名字为「类型名 + 版本号」（如「通用引擎 3.0」）。每个类型可有一个自己的测试版（`channel=testing`，版本号显示「测试版」）。页面上的「引擎类型」与「版本」下拉框、以及发布脚本 `tools/publish_engine.py --type <类型id>` 均由这两份配置驱动，新增类型或引擎无需改前后端代码。默认引擎在 `engines/default_engine.json` 里以 `default_type` + `default_version` 指定（兼容旧 `default_engine` id 写法），由 schema 校验。
 
 ## 运行
 

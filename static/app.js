@@ -877,6 +877,11 @@
       engineMap = {};
       engines.forEach((e) => { engineMap[e.id] = e; });
 
+      const defaultHit = engines.find((e) => e.type === data.default_type
+        && e.version === data.default_version && e.channel === 'stable')
+        || (data.default && engineMap[data.default] ? engineMap[data.default] : null)
+        || engines[0];
+
       clearNode(engineTypeSelect);
       engineTypes.forEach((t) => {
         const opt = el('option', null, t.name);
@@ -887,8 +892,7 @@
       engineTypeSelect.addEventListener('change', () => {
         const typeId = engineTypeSelect.value;
         const list = enginesOfType(typeId);
-        const defId = data.default && engineMap[data.default]
-          && engineMap[data.default].type === typeId ? data.default : null;
+        const defId = defaultHit && defaultHit.type === typeId ? defaultHit.id : null;
         const pick = defId || (list[0] && list[0].id);
         fillVersionOptions(typeId, pick);
         if (pick) selectEngine(pick);
@@ -897,12 +901,11 @@
       makeCombo(engineSelect);
       engineSelect.addEventListener('change', () => selectEngine(engineSelect.value));
 
-      const def = data.default && engineMap[data.default] ? data.default : (engines[0] && engines[0].id);
-      if (def) {
-        engineTypeSelect.value = engineMap[def].type;
+      if (defaultHit) {
+        engineTypeSelect.value = defaultHit.type;
         if (engineTypeSelect._comboRebuild) engineTypeSelect._comboRebuild();
-        fillVersionOptions(engineMap[def].type, def);
-        selectEngine(def);
+        fillVersionOptions(defaultHit.type, defaultHit.id);
+        selectEngine(defaultHit.id);
       }
     } catch (err) {
       applySiteText({});

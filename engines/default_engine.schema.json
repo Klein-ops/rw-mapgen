@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rwgen.local/default_engine.schema.json",
+  "title": "默认引擎配置",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "default_type": { "type": "string", "minLength": 1 },
+    "default_version": { "type": "string", "minLength": 1 },
+    "default_engine": { "type": "string", "minLength": 1 }
+  },
+  "dependentRequired": {
+    "default_type": ["default_version"],
+    "default_version": ["default_type"]
+  }
+}
